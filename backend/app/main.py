@@ -33,7 +33,7 @@ async def lifespan(_app: FastAPI):
 settings = get_settings()
 
 app = FastAPI(
-    title="CLIPFORGE API",
+    title="ClipAura API",
     description="AI-Powered Video Clipping & Editing Platform Backend",
     version="1.0.0",
     lifespan=lifespan,

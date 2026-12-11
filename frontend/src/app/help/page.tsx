@@ -19,7 +19,7 @@ export default function HelpCenterPage() {
             </span>
           </CardHeader>
           <CardContent className="space-y-3 text-xs text-[var(--text-secondary)] leading-relaxed">
-            <p><strong className="text-[var(--text-primary)]">1. Upload Video:</strong> Drag and drop MP4, MOV, MKV, WebM, or AVI files. CLIPFORGE probes resolution, FPS, audio streams, and generates a thumbnail via FFmpeg.</p>
+            <p><strong className="text-[var(--text-primary)]">1. Upload Video:</strong> Drag and drop MP4, MOV, MKV, WebM, or AVI files. ClipAura probes resolution, FPS, audio streams, and generates a thumbnail via FFmpeg.</p>
             <p><strong className="text-[var(--text-primary)]">2. AI Clipping Studio:</strong> Choose duration, minimum score, category, and language. Gemini analyzes the timestamped transcript and generates candidate clips with FFmpeg.</p>
             <p><strong className="text-[var(--text-primary)]">3. Video Editor:</strong> Trim, split at playhead, reorder clips, adjust color & audio, apply Auto Reframing (9:16, 16:9, 1:1, 4:5), and add text overlays.</p>
             <p><strong className="text-[var(--text-primary)]">4. Caption & Thumbnail Studios:</strong> Customize word-by-word styles, import/export SRT & VTT, and render custom PNG/JPG thumbnails from extracted video frames.</p>

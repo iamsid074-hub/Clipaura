@@ -1,8 +1,8 @@
-# CLIPFORGE — AI-Powered Video Clipping & Editing Platform
+# ClipAura — AI-Powered Video Clipping & Editing Platform
 
 **Tagline:** *One Long Video. Endless Viral Moments.*
 
-CLIPFORGE is a full-stack AI video clipping, auto-reframing, captioning, and non-destructive multi-track editing platform.
+ClipAura is a full-stack AI video clipping, auto-reframing, captioning, and non-destructive multi-track editing platform.
 
 ## Architecture
 

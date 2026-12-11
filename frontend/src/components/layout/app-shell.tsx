@@ -102,7 +102,7 @@ export function AppShell({
           <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center animate-pulse">
             <Film className="w-4 h-4 text-blue-400" />
           </div>
-          <p className="text-xs text-[var(--text-secondary)]">Loading CLIPFORGE Studio...</p>
+          <p className="text-xs text-[var(--text-secondary)]">Loading ClipAura Studio...</p>
         </div>
       </div>
     );
@@ -117,7 +117,7 @@ export function AppShell({
           </div>
           {!collapsed && (
             <span className="font-semibold tracking-tight text-sm text-[var(--text-primary)] truncate">
-              CLIPFORGE
+              ClipAura
             </span>
           )}
         </Link>

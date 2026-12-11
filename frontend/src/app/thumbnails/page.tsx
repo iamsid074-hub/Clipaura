@@ -170,7 +170,7 @@ function ThumbnailStudioInner() {
     // Trigger immediate local browser download
     const a = document.createElement("a");
     a.href = dataUrl;
-    a.download = `clipforge_thumbnail.${fmt}`;
+    a.download = `clipaura_thumbnail.${fmt}`;
     a.click();
 
     if (projectId) {

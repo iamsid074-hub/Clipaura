@@ -13,7 +13,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "CLIPFORGE"
+    APP_NAME: str = "ClipAura"
     APP_ENV: str = "development"
     BACKEND_HOST: str = "0.0.0.0"
     BACKEND_PORT: int = 8000

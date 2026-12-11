@@ -110,7 +110,7 @@ export default function DashboardPage() {
   return (
     <AppShell
       title="Dashboard"
-      breadcrumbs={[{ label: "CLIPFORGE" }, { label: "Dashboard" }]}
+      breadcrumbs={[{ label: "ClipAura" }, { label: "Dashboard" }]}
       actions={
         <div className="flex items-center gap-2">
           <Button variant="secondary" size="sm" onClick={() => setNewProjOpen(true)}>

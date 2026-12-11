@@ -29,8 +29,8 @@ const PLATFORMS = [
 
 const FAQS = [
   {
-    q: "How does CLIPFORGE find the best moments in long videos?",
-    a: "CLIPFORGE extracts audio with FFmpeg, transcribes speech with timestamps via Whisper or Gemini Audio, and evaluates narrative hooks, clarity, emotional engagement, and standalone context using Gemini AI.",
+    q: "How does ClipAura find the best moments in long videos?",
+    a: "ClipAura extracts audio with FFmpeg, transcribes speech with timestamps via Whisper or Gemini Audio, and evaluates narrative hooks, clarity, emotional engagement, and standalone context using Gemini AI.",
   },
   {
     q: "Are edits non-destructive?",
@@ -59,7 +59,7 @@ export default function LandingPage() {
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-[0_0_24px_rgba(59,130,246,0.4)]">
               <Film className="w-4 h-4 text-white" />
             </div>
-            <span className="font-semibold tracking-tight text-base">CLIPFORGE</span>
+            <span className="font-semibold tracking-tight text-base">ClipAura</span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-7 text-xs font-medium text-zinc-400">
@@ -149,7 +149,7 @@ export default function LandingPage() {
                 <span className="w-2.5 h-2.5 rounded-full bg-zinc-700" />
                 <span className="w-2.5 h-2.5 rounded-full bg-zinc-700" />
                 <span className="ml-2 text-xs text-zinc-400 font-mono">
-                  CLIPFORGE Studio — Founder_Podcast_Ep48.mp4
+                  ClipAura Studio — Founder_Podcast_Ep48.mp4
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -450,7 +450,7 @@ export default function LandingPage() {
       <footer className="border-t border-white/8 py-10 px-5 text-xs text-zinc-500">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2 text-zinc-300 font-medium">
-            <Film className="w-4 h-4 text-blue-400" /> CLIPFORGE — One Long Video. Endless Viral Moments.
+            <Film className="w-4 h-4 text-blue-400" /> ClipAura — One Long Video. Endless Viral Moments.
           </div>
           <div className="flex items-center gap-5">
             <Link href="/dashboard" className="hover:text-white">Dashboard</Link>

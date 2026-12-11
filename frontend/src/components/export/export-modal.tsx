@@ -209,7 +209,7 @@ export function ExportModal({
                 onChange={(e) => setWatermark(e.target.checked)}
                 className="accent-blue-500"
               />
-              <span>Include CLIPFORGE watermark (enforced automatically on Free plan)</span>
+              <span>Include ClipAura watermark (enforced automatically on Free plan)</span>
             </label>
           </div>
 

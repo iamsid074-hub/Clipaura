@@ -39,7 +39,7 @@ export default function AuthPage() {
           body: JSON.stringify({ email, password }),
         });
         await setSession(res.access_token, res.user);
-        toast("Welcome back to CLIPFORGE", "success");
+        toast("Welcome back to ClipAura", "success");
         router.push("/dashboard");
       } else if (mode === "register") {
         const res = await apiRequest<{ access_token: string; user: any }>("/api/auth/register", {
@@ -87,18 +87,18 @@ export default function AuthPage() {
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center">
               <Film className="w-4 h-4 text-white" />
             </div>
-            <span className="font-semibold text-base tracking-tight">CLIPFORGE</span>
+            <span className="font-semibold text-base tracking-tight">ClipAura</span>
           </Link>
           <h1 className="text-xl font-semibold">
             {mode === "login"
               ? "Sign in to your studio"
               : mode === "register"
-              ? "Create your CLIPFORGE account"
+              ? "Create your ClipAura account"
               : "Reset your password"}
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
             {isSupabaseFrontendConfigured
-              ? "Authenticated via Supabase Auth & CLIPFORGE API"
+              ? "Authenticated via Supabase Auth & ClipAura API"
               : "Local Studio Auth active — connect Supabase keys in .env for cloud OAuth & email verification"}
           </p>
         </div>

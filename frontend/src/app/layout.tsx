@@ -14,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "CLIPFORGE — One Long Video. Endless Viral Moments.",
+  title: "ClipAura — One Long Video. Endless Viral Moments.",
   description:
     "AI-powered video clipping, auto-reframing, animated captions, and multi-track editing studio.",
 };
