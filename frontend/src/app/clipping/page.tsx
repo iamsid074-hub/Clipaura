@@ -592,8 +592,8 @@ function ClippingStudioInner() {
           )}
         </div>
 
-        {/* RIGHT COLUMN: Generated Clips Card (Matching Left Card Style) */}
-        <div className="w-full lg:flex-1 lg:min-w-[320px]">
+        {/* RIGHT COLUMN: Generated Clips Card + Separate Publish & Export Card */}
+        <div className="w-full lg:flex-1 lg:min-w-[320px] space-y-4">
           <Card className="rounded-3xl p-1">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between gap-2">
@@ -863,9 +863,11 @@ function ClippingStudioInner() {
                 })
               )}
             </CardContent>
+          </Card>
 
-            {clips.length > 0 && (
-              <div className="px-5 pb-5 pt-2 space-y-2.5">
+          {clips.length > 0 && (
+            <Card className="rounded-3xl p-1">
+              <CardContent className="p-4 space-y-2.5">
                 {ytAccount?.status === "connected" ? (
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
@@ -970,9 +972,9 @@ function ClippingStudioInner() {
                       ? "Export Active Clip"
                       : "Export All Clips"}
                 </Button>
-              </div>
-            )}
-          </Card>
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
 
