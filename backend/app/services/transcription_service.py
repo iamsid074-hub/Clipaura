@@ -164,10 +164,9 @@ class TranscriptionService:
         candidates = []
         for m in [
             self.settings.GEMINI_MODEL,
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
             "gemini-3.5-flash-lite",
             "gemini-3.5-flash",
+            "gemini-3.1-flash-lite",
             "gemini-3.6-flash",
         ]:
             if m and m not in candidates:
@@ -218,7 +217,7 @@ class TranscriptionService:
 
         client = genai.Client(api_key=self.settings.GEMINI_API_KEY)
         chunk_dir = audio_path.parent / f"{audio_path.stem}_chunks"
-        chunks = ffmpeg_service.split_audio_chunks(audio_path, chunk_dir, chunk_seconds=480)
+        chunks = ffmpeg_service.split_audio_chunks(audio_path, chunk_dir, chunk_seconds=900)
         if not chunks:
             chunks = [(audio_path, 0.0)]
 
@@ -231,7 +230,7 @@ class TranscriptionService:
 
         try:
             chunk_results: List[tuple[float, Dict[str, Any], str]] = []
-            max_workers = min(2, total_chunks)
+            max_workers = min(3, total_chunks)
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
                 future_map = {
                     pool.submit(self._transcribe_single_chunk_gemini, client, chunk_path, language): offset_sec

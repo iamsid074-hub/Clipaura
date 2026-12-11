@@ -21,12 +21,24 @@ from app.api import (
 )
 from app.core.config import get_settings
 from app.core.rate_limit import enforce_rate_limit
-from app.db.database import init_db
+from app.db.database import SessionLocal, init_db
+from app.db.models import ProcessingJob
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    db = SessionLocal()
+    try:
+        stale = db.query(ProcessingJob).filter(ProcessingJob.status.in_(["queued", "running"])).all()
+        for j in stale:
+            j.status = "failed"
+            j.current_stage = "interrupted"
+            j.error_message = "Job interrupted by server restart. Click Retry Job to run again."
+        if stale:
+            db.commit()
+    finally:
+        db.close()
     yield
 
 
