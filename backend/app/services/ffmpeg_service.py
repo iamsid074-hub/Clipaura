@@ -287,6 +287,8 @@ class FFmpegService:
         resolution: str = "1080p",
         target_fps: Optional[int] = None,
         keyframes: Optional[List[Dict[str, Any]]] = None,
+        caption_segments: Optional[List[Dict[str, Any]]] = None,
+        caption_style: Optional[Dict[str, Any]] = None,
     ) -> Path:
         ffmpeg = self._ffmpeg()
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -295,6 +297,18 @@ class FFmpegService:
         fps = target_fps or (60 if src_probe.get("fps", 30) >= 50 else 30)
         w, h = self.resolve_dimensions(aspect_ratio, resolution)
         vf = self._aspect_crop_filter(aspect_ratio, w, h, focus_x, focus_y, keyframes=keyframes)
+        if caption_segments:
+            ass_path = output_path.with_suffix(".ass")
+            self.generate_ass_subtitles(
+                caption_segments,
+                caption_style or {},
+                ass_path,
+                play_res_x=w,
+                play_res_y=h,
+                clip_offset=start_time,
+            )
+            escaped_ass = ass_path.as_posix().replace(":", "\\:")
+            vf = f"{vf},ass='{escaped_ass}'"
         cmd = [
             ffmpeg, "-y",
             "-ss", f"{max(0.0, start_time):.3f}",
@@ -375,7 +389,7 @@ class FFmpegService:
         clip_offset: float = 0.0,
     ) -> Path:
         font_family = style_config.get("fontFamily", "Arial")
-        font_size = int(style_config.get("fontSize", 42))
+        font_size = int(style_config.get("fontSize", 58 if play_res_y > play_res_x else 42))
         primary_col = self._hex_to_ass_color(style_config.get("textColor", "#FFFFFF"))
         highlight_col = self._hex_to_ass_color(style_config.get("highlightColor", "#3B82F6"))
         outline_col = self._hex_to_ass_color(style_config.get("strokeColor", "#000000"))
@@ -383,8 +397,18 @@ class FFmpegService:
         outline_w = int(style_config.get("strokeWidth", 3))
         pos = style_config.get("position", "bottom")
         alignment = {"top": 8, "center": 5, "bottom": 2}.get(pos, 2)
-        margin_v = 140 if pos == "bottom" else (120 if pos == "top" else 20)
+        is_vertical = play_res_y > play_res_x
+        margin_v = (220 if is_vertical else 140) if pos == "bottom" else (140 if pos == "top" else 20)
         uppercase = bool(style_config.get("uppercase", False))
+        use_translated = bool(style_config.get("useTranslated", False))
+
+        # Auto-select Devanagari-capable font on Windows/Linux when Hindi text is present
+        sample_texts = " ".join(
+            str((s.get("translated_text") if use_translated and s.get("translated_text") else s.get("text")) or "")
+            for s in segments[:25]
+        )
+        if re.search(r"[\u0900-\u097F]", sample_texts):
+            font_family = "Nirmala UI"
 
         header = (
             "[Script Info]\n"
@@ -406,7 +430,8 @@ class FFmpegService:
             if e_t <= 0 or s_t >= 3600:
                 continue
             s_t = max(0.0, s_t)
-            text = str(seg.get("text", "")).strip()
+            raw_text = seg.get("translated_text") if (use_translated and seg.get("translated_text")) else seg.get("text", "")
+            text = str(raw_text or "").strip()
             if not text:
                 continue
             if uppercase:

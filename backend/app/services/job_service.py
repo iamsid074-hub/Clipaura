@@ -343,6 +343,8 @@ def execute_analysis_job(job_id: str) -> None:
 
             clip_id_preview = f"projects/{project.id}/clips/clip_{moment_rec.id}.mp4"
             clip_out_path = storage_service.resolve_local_path(clip_id_preview)
+            burn_subs = bool(params.get("burn_subtitles", False))
+            sub_style = params.get("subtitle_style") or {}
             ffmpeg_service.cut_clip(
                 video_path,
                 clip_out_path,
@@ -353,6 +355,8 @@ def execute_analysis_job(job_id: str) -> None:
                 focus_y=c_fy,
                 resolution="1080p",
                 keyframes=c_kf,
+                caption_segments=transcript_segments if burn_subs else None,
+                caption_style=sub_style if burn_subs else None,
             )
             ffmpeg_service.validate_rendered_video(
                 clip_out_path,

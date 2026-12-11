@@ -365,6 +365,89 @@ def generate_clip_seo_endpoint(
     return {"clip": _serialize_clip(clip, tags=seo["tags"])}
 
 
+@router.post("/clips/{clip_id}/subtitles")
+def apply_clip_subtitles(
+    clip_id: str,
+    payload: dict,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.db.models import TranscriptSegment
+
+    clip = db.query(Clip).filter(Clip.id == clip_id).first()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    verify_project_access(db, clip.project_id, user.id)
+    sv = db.query(SourceVideo).filter(SourceVideo.project_id == clip.project_id).order_by(SourceVideo.created_at.desc()).first()
+    if not sv or not sv.storage_path:
+        raise HTTPException(status_code=400, detail="Local source video required to render subtitles.")
+    src_path = storage_service.resolve_local_path(sv.storage_path)
+    if not src_path.exists():
+        raise HTTPException(status_code=404, detail="Source video file missing on server.")
+
+    enabled = bool(payload.get("enabled", True))
+    style_config = dict(payload.get("style_config") or {})
+    if payload.get("use_translated"):
+        style_config["useTranslated"] = True
+
+    edit_rec = db.query(ClipEdit).filter(ClipEdit.clip_id == clip.id).first()
+    reframe = (edit_rec.reframe_config or {}) if edit_rec else {}
+    fx = float(reframe.get("focusX", 0.5))
+    fy = float(reframe.get("focusY", 0.42))
+    kf = reframe.get("keyframes") or []
+
+    cap_segs: list = []
+    if enabled:
+        tr = db.query(Transcript).filter(Transcript.project_id == clip.project_id).order_by(Transcript.created_at.desc()).first()
+        if not tr:
+            raise HTTPException(status_code=400, detail="No transcript found for this video. Run AI analysis first.")
+        segs = (
+            db.query(TranscriptSegment)
+            .filter(
+                TranscriptSegment.transcript_id == tr.id,
+                TranscriptSegment.end_time >= clip.start_time,
+                TranscriptSegment.start_time <= clip.end_time,
+            )
+            .order_by(TranscriptSegment.segment_index.asc())
+            .all()
+        )
+        cap_segs = [
+            {
+                "start_time": s.start_time,
+                "end_time": s.end_time,
+                "text": s.text,
+                "translated_text": s.translated_text,
+            }
+            for s in segs
+        ]
+
+    if not clip.preview_path:
+        clip.preview_path = f"projects/{clip.project_id}/clips/clip_{clip.id}.mp4"
+    out_path = storage_service.resolve_local_path(clip.preview_path)
+    ffmpeg_service.cut_clip(
+        src_path,
+        out_path,
+        start_time=clip.start_time,
+        end_time=clip.end_time,
+        aspect_ratio=clip.aspect_ratio or "9:16",
+        focus_x=fx,
+        focus_y=fy,
+        resolution="1080p",
+        keyframes=kf,
+        caption_segments=cap_segs if enabled else None,
+        caption_style=style_config if enabled else None,
+    )
+    if edit_rec:
+        edl = dict(edit_rec.edl or {})
+        edl["subtitleEnabled"] = enabled
+        edl["subtitleStyle"] = style_config
+        edit_rec.edl = edl
+    db.commit()
+    db.refresh(clip)
+    saved_tags = list((edit_rec.edl or {}).get("tags", [])) if edit_rec else []
+    return {"clip": _serialize_clip(clip, focus_x=fx, tags=saved_tags)}
+
+
 @router.delete("/clips/{clip_id}")
 def delete_clip(clip_id: str, user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
     clip = db.query(Clip).filter(Clip.id == clip_id).first()

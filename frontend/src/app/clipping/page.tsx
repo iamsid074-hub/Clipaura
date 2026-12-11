@@ -30,6 +30,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Subtitles,
   Upload,
   Wand2,
   X,
@@ -125,6 +126,21 @@ function ClippingStudioInner() {
   const [exportOpen, setExportOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
 
+  // Subtitles card state (Hindi / English / Hinglish + Shorts sizing & templates)
+  const [subtitlesEnabled, setSubtitlesEnabled] = React.useState(false);
+  const [subTemplateId, setSubTemplateId] = React.useState("bold_creator");
+  const [subLanguage, setSubLanguage] = React.useState("original");
+  const [subFontSize, setSubFontSize] = React.useState(58);
+  const [subPosition, setSubPosition] = React.useState<"bottom" | "center" | "top">("bottom");
+  const [subTextColor, setSubTextColor] = React.useState("#FFFFFF");
+  const [subHighlightColor, setSubHighlightColor] = React.useState("#3B82F6");
+  const [subUppercase, setSubUppercase] = React.useState(true);
+  const [subStrokeWidth, setSubStrokeWidth] = React.useState(3);
+  const [subFontFamily, setSubFontFamily] = React.useState("Arial");
+  const [applyingSubtitles, setApplyingSubtitles] = React.useState(false);
+  const [translatingSubs, setTranslatingSubs] = React.useState(false);
+  const [previewNonce, setPreviewNonce] = React.useState(0);
+
   React.useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
@@ -158,6 +174,13 @@ function ClippingStudioInner() {
     queryFn: () => apiRequest<{ accounts: any[] }>("/api/social/accounts"),
     enabled: Boolean(user),
   });
+  const { data: captionStylesData } = useQuery({
+    queryKey: ["caption-styles"],
+    queryFn: () => apiRequest<{ styles: any[] }>("/api/captions/styles"),
+    enabled: Boolean(user),
+  });
+  const captionStyles = captionStylesData?.styles || [];
+
   const ytAccount = (socialData?.accounts || []).find((a: any) => a.platform === "youtube");
 
   const projects = projectsData?.projects || [];
@@ -212,6 +235,17 @@ function ClippingStudioInner() {
           language,
           aspect_ratio: aspectRatio,
           mode,
+          burn_subtitles: subtitlesEnabled,
+          subtitle_style: {
+            fontFamily: subLanguage === "hi" ? "Nirmala UI" : subFontFamily,
+            fontSize: subFontSize,
+            position: subPosition,
+            textColor: subTextColor,
+            highlightColor: subHighlightColor,
+            uppercase: subUppercase,
+            strokeWidth: subStrokeWidth,
+            useTranslated: subLanguage !== "original",
+          },
         }),
       });
       toast("AI analysis job started", "info");
@@ -250,6 +284,72 @@ function ClippingStudioInner() {
     }
   };
 
+  const applySubtitleTemplate = (presetKeyOrId: string) => {
+    setSubTemplateId(presetKeyOrId);
+    const st = captionStyles.find((s: any) => (s.preset_key || s.id) === presetKeyOrId);
+    if (!st?.config) return;
+    const cfg = st.config;
+    if (cfg.fontSize) setSubFontSize(Math.max(42, Math.min(88, Number(cfg.fontSize))));
+    if (cfg.position) setSubPosition(cfg.position);
+    if (cfg.textColor) setSubTextColor(cfg.textColor);
+    if (cfg.highlightColor) setSubHighlightColor(cfg.highlightColor);
+    if (cfg.uppercase !== undefined) setSubUppercase(Boolean(cfg.uppercase));
+    if (cfg.strokeWidth !== undefined) setSubStrokeWidth(Number(cfg.strokeWidth));
+    if (cfg.fontFamily) setSubFontFamily(cfg.fontFamily);
+  };
+
+  const translateProjectSubtitles = async () => {
+    if (!effectiveProjectId || subLanguage === "original") return;
+    setTranslatingSubs(true);
+    try {
+      const targetLang =
+        subLanguage === "hi" ? "Hindi" : subLanguage === "hinglish" ? "Hinglish" : "English";
+      await apiRequest(`/api/captions/projects/${effectiveProjectId}/translate`, {
+        method: "POST",
+        body: JSON.stringify({ target_language: targetLang }),
+      });
+      toast(`Translated subtitles to ${targetLang}!`, "success");
+    } catch (err: any) {
+      toast(err.message, "error");
+    } finally {
+      setTranslatingSubs(false);
+    }
+  };
+
+  const burnSubtitlesToActiveClip = async (forceEnable?: boolean) => {
+    const targetClip = activeClipObj || currentClip;
+    if (!targetClip) return;
+    const enabled = forceEnable ?? subtitlesEnabled;
+    setApplyingSubtitles(true);
+    try {
+      const res = await apiRequest<{ clip: any }>(`/api/clipping/clips/${targetClip.id}/subtitles`, {
+        method: "POST",
+        body: JSON.stringify({
+          enabled,
+          use_translated: subLanguage !== "original",
+          style_config: {
+            fontFamily: subLanguage === "hi" ? "Nirmala UI" : subFontFamily,
+            fontSize: subFontSize,
+            position: subPosition,
+            textColor: subTextColor,
+            highlightColor: subHighlightColor,
+            uppercase: subUppercase,
+            strokeWidth: subStrokeWidth,
+            useTranslated: subLanguage !== "original",
+          },
+        }),
+      });
+      setActiveClip(res.clip);
+      setPreviewNonce((n) => n + 1);
+      toast(enabled ? "Subtitles burned into Short!" : "Subtitles removed from Short", "success");
+      refetch();
+    } catch (err: any) {
+      toast(err.message, "error");
+    } finally {
+      setApplyingSubtitles(false);
+    }
+  };
+
   const toggleBatchSelect = (id: string) => {
     setSelectedForBatch((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -257,10 +357,7 @@ function ClippingStudioInner() {
   };
 
   const activeClipId = (activeClip && clips.find((c: any) => c.id === activeClip.id)?.id) || clips[0]?.id || null;
-  const activeClipObj = React.useMemo(
-    () => clips.find((c: any) => c.id === activeClipId) || null,
-    [clips, activeClipId]
-  );
+  const activeClipObj = clips.find((c: any) => c.id === activeClipId) || null;
 
   const activeDraft = activeClipObj ? seoDrafts[activeClipObj.id] : undefined;
   const seoTitle = activeDraft?.title ?? activeClipObj?.title ?? "";
@@ -376,8 +473,8 @@ function ClippingStudioInner() {
           draft?.tags !== undefined
             ? draft.tags.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean)
             : Array.isArray(c.tags)
-            ? c.tags
-            : [];
+              ? c.tags
+              : [];
         return {
           id: `${c.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           clipId: c.id,
@@ -628,6 +725,213 @@ function ClippingStudioInner() {
             </CardContent>
           </Card>
 
+          {/* SUBTITLES Card — Hindi / English / Hinglish + Shorts Templates & Sizing */}
+          <Card className="rounded-3xl p-1">
+            <CardHeader className="flex flex-row items-center justify-between pb-2.5">
+              <div className="flex items-center gap-2">
+                <Subtitles className="w-4 h-4 text-white" />
+                <p className="text-base font-bold tracking-tight">Subtitles</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSubtitlesEnabled((v) => !v)}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
+                  subtitlesEnabled
+                    ? "bg-white text-[#09090b] shadow-sm"
+                    : "bg-white/10 text-[var(--text-secondary)] hover:text-white"
+                }`}
+              >
+                {subtitlesEnabled ? "ON" : "OFF"}
+              </button>
+            </CardHeader>
+            <CardContent className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                    Subtitle Template
+                  </label>
+                  <Select
+                    value={subTemplateId}
+                    onChange={(e) => applySubtitleTemplate(e.target.value)}
+                  >
+                    {captionStyles.length > 0 ? (
+                      captionStyles.map((s: any) => (
+                        <option key={s.id} value={s.preset_key || s.id}>
+                          {s.name}
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="bold_creator">Bold Creator</option>
+                        <option value="minimal_white">Minimal White</option>
+                        <option value="karaoke">Karaoke</option>
+                        <option value="neon">Neon</option>
+                        <option value="podcast_pro">Podcast Pro</option>
+                        <option value="gaming">Gaming</option>
+                        <option value="cinematic">Cinematic</option>
+                        <option value="educational">Educational</option>
+                      </>
+                    )}
+                  </Select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                    Language / Script
+                  </label>
+                  <Select value={subLanguage} onChange={(e) => setSubLanguage(e.target.value)}>
+                    <option value="original">Original (Auto)</option>
+                    <option value="en">English</option>
+                    <option value="hi">Hindi (हिन्दी)</option>
+                    <option value="hinglish">Hinglish</option>
+                  </Select>
+                </div>
+              </div>
+
+              {subLanguage !== "original" && effectiveProjectId && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={translatingSubs}
+                  onClick={translateProjectSubtitles}
+                  className="w-full rounded-xl h-8 text-[11px]"
+                >
+                  {translatingSubs ? (
+                    <>
+                      <Loader2 className="w-3 h-3 animate-spin" /> Translating Subtitles...
+                    </>
+                  ) : (
+                    <>
+                      <Languages className="w-3 h-3" /> Translate Transcript to{" "}
+                      {subLanguage === "hi" ? "Hindi" : subLanguage === "hinglish" ? "Hinglish" : "English"}
+                    </>
+                  )}
+                </Button>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-secondary)] mb-1">
+                    <span>Shorts Size</span>
+                    <span className="font-semibold text-white tabular-nums">{subFontSize}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={36}
+                    max={88}
+                    step={2}
+                    value={subFontSize}
+                    onChange={(e) => setSubFontSize(Number(e.target.value))}
+                    className="w-full accent-white cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1.5">
+                    Position
+                  </label>
+                  <Select
+                    value={subPosition}
+                    onChange={(e) => setSubPosition(e.target.value as "bottom" | "center" | "top")}
+                  >
+                    <option value="bottom">Bottom (Shorts Safe)</option>
+                    <option value="center">Center</option>
+                    <option value="top">Top</option>
+                  </Select>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <span>Text</span>
+                  <input
+                    type="color"
+                    value={subTextColor}
+                    onChange={(e) => setSubTextColor(e.target.value)}
+                    className="w-6 h-6 rounded-md bg-transparent border border-white/15 cursor-pointer"
+                  />
+                </label>
+                <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)]">
+                  <span>Highlight</span>
+                  <input
+                    type="color"
+                    value={subHighlightColor}
+                    onChange={(e) => setSubHighlightColor(e.target.value)}
+                    className="w-6 h-6 rounded-md bg-transparent border border-white/15 cursor-pointer"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setSubUppercase((u) => !u)}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                    subUppercase
+                      ? "bg-white text-[#09090b] border-white"
+                      : "border-white/15 text-[var(--text-secondary)] hover:text-white"
+                  }`}
+                >
+                  AA CAPS
+                </button>
+              </div>
+
+              {/* Mini Live Subtitle Style Preview */}
+              <div className="px-3 py-2.5 rounded-2xl bg-black/60 border border-white/10 text-center">
+                <span
+                  style={{
+                    color: subTextColor,
+                    fontSize: `${Math.max(12, Math.min(20, Math.round(subFontSize / 3.4)))}px`,
+                    textShadow: "0 2px 6px rgba(0,0,0,0.9)",
+                  }}
+                  className="font-extrabold tracking-wide leading-tight"
+                >
+                  {subLanguage === "hi"
+                    ? "ये क्लिप वायरल होने वाली है!"
+                    : subUppercase
+                    ? "THIS MOMENT IS INSANE!"
+                    : "This moment is insane!"}
+                </span>
+              </div>
+
+              {currentClip && !isYoutubeProject && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={applyingSubtitles}
+                    onClick={() => {
+                      setSubtitlesEnabled(true);
+                      void burnSubtitlesToActiveClip(true);
+                    }}
+                    className="rounded-xl h-9 text-xs font-semibold"
+                  >
+                    {applyingSubtitles ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Rendering...
+                      </>
+                    ) : (
+                      <>
+                        <Subtitles className="w-3.5 h-3.5" /> Apply to Clip
+                      </>
+                    )}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={applyingSubtitles}
+                    onClick={() => {
+                      setSubtitlesEnabled(false);
+                      void burnSubtitlesToActiveClip(false);
+                    }}
+                    className="rounded-xl h-9 text-xs"
+                  >
+                    Remove Subs
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
           {/* Job Progress Panel — shown when running, failed, or cancelled */}
           {latestJob && latestJob.status !== "completed" && (
             <Card>
@@ -733,9 +1037,11 @@ function ClippingStudioInner() {
               key={currentClip?.preview_url || currentProject?.source_video?.storage_path}
               controls
               className="h-[calc(100vh-10rem)] max-h-[700px] min-h-[440px] w-auto max-w-full rounded-3xl border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.65)] object-contain"
-              src={mediaUrl(
-                currentClip?.preview_url || `/api/media/${currentProject?.source_video?.storage_path}`
-              )}
+              src={
+                mediaUrl(
+                  currentClip?.preview_url || `/api/media/${currentProject?.source_video?.storage_path}`
+                ) + (previewNonce ? `?v=${previewNonce}` : "")
+              }
             />
           ) : (
             <div className="h-[520px] aspect-[9/16] rounded-3xl border border-dashed border-white/12 bg-black/30 flex flex-col items-center justify-center text-xs text-[var(--text-muted)] p-6 text-center">
@@ -950,9 +1256,8 @@ function ClippingStudioInner() {
                                 animate={{ opacity: 1, y: 0, scale: 1 }}
                                 exit={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.96 }}
                                 transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-                                className={`absolute right-0 ${
-                                  openUpward ? "bottom-full mb-2 origin-bottom-right" : "top-full mt-2 origin-top-right"
-                                } w-44 rounded-2xl liquid-glass p-1.5 z-40 space-y-0.5`}
+                                className={`absolute right-0 ${openUpward ? "bottom-full mb-2 origin-bottom-right" : "top-full mt-2 origin-top-right"
+                                  } w-44 rounded-2xl liquid-glass p-1.5 z-40 space-y-0.5`}
                               >
                                 <button
                                   type="button"
@@ -1155,8 +1460,8 @@ function ClippingStudioInner() {
                             selectedForBatch.length > 0
                               ? selectedForBatch
                               : currentClip
-                              ? [currentClip.id]
-                              : [];
+                                ? [currentClip.id]
+                                : [];
                           enqueueShortsUpload(targetIds);
                         }}
                       >

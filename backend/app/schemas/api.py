@@ -58,6 +58,8 @@ class AnalyzeVideoRequest(BaseModel):
     aspect_ratio: str = "9:16"
     retranscribe: bool = False
     mode: str = "automatic"
+    burn_subtitles: bool = False
+    subtitle_style: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ManualClipRequest(BaseModel):
