@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any, Dict, List, Optional
 
 from app.core.config import get_settings
@@ -46,28 +47,32 @@ class AIService:
         candidates = []
         for m in [
             self.settings.GEMINI_MODEL,
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
             "gemini-3.5-flash-lite",
             "gemini-3.5-flash",
             "gemini-3.6-flash",
-            "gemini-2.5-flash-lite",
         ]:
             if m and m not in candidates:
                 candidates.append(m)
 
         last_err: Optional[Exception] = None
-        for model_name in candidates:
-            try:
-                resp = client.models.generate_content(
-                    model=model_name,
-                    contents=contents,
-                    config=types.GenerateContentConfig(response_mime_type="application/json"),
-                )
-                return json.loads(resp.text or "{}")
-            except APIError as exc:
-                last_err = exc
-                if getattr(exc, "code", None) in (404, 429, 500, 503):
-                    continue
-                raise AIProviderUnavailableError(f"Gemini API error: {exc}")
+        for attempt in range(2):
+            for model_name in candidates:
+                try:
+                    resp = client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=types.GenerateContentConfig(response_mime_type="application/json"),
+                    )
+                    return json.loads(resp.text or "{}")
+                except APIError as exc:
+                    last_err = exc
+                    if getattr(exc, "code", None) in (404, 429, 500, 503):
+                        continue
+                    raise AIProviderUnavailableError(f"Gemini API error: {exc}")
+            if attempt == 0:
+                time.sleep(3)
         raise AIProviderUnavailableError(f"Gemini API temporarily unavailable across fallback models: {last_err}")
 
     def analyze_transcript_for_moments(

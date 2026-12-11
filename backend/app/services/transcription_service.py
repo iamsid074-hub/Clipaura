@@ -1,6 +1,7 @@
 import json
 import math
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -161,7 +162,14 @@ class TranscriptionService:
             '{"language":"en","segments":[{"speaker":"Speaker 1","start_time":0.0,"end_time":4.2,"text":"..."}]}'
         )
         candidates = []
-        for m in [self.settings.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash"]:
+        for m in [
+            self.settings.GEMINI_MODEL,
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-3.5-flash-lite",
+            "gemini-3.5-flash",
+            "gemini-3.6-flash",
+        ]:
             if m and m not in candidates:
                 candidates.append(m)
 
@@ -169,22 +177,27 @@ class TranscriptionService:
         used_model = self.settings.GEMINI_MODEL
         try:
             last_err = None
-            for model_name in candidates:
-                try:
-                    resp = client.models.generate_content(
-                        model=model_name,
-                        contents=[uploaded, prompt],
-                        config=types.GenerateContentConfig(response_mime_type="application/json"),
-                    )
-                    data = self._safe_parse_transcript_json(resp.text or "{}")
-                    used_model = model_name
-                    last_err = None
+            for attempt in range(2):
+                for model_name in candidates:
+                    try:
+                        resp = client.models.generate_content(
+                            model=model_name,
+                            contents=[uploaded, prompt],
+                            config=types.GenerateContentConfig(response_mime_type="application/json"),
+                        )
+                        data = self._safe_parse_transcript_json(resp.text or "{}")
+                        used_model = model_name
+                        last_err = None
+                        break
+                    except APIError as exc:
+                        last_err = exc
+                        if getattr(exc, "code", None) in (404, 429, 500, 503):
+                            continue
+                        raise TranscriptionUnavailableError(f"Gemini transcription error: {exc}")
+                if last_err is None:
                     break
-                except APIError as exc:
-                    last_err = exc
-                    if getattr(exc, "code", None) in (404, 429, 500, 503):
-                        continue
-                    raise TranscriptionUnavailableError(f"Gemini transcription error: {exc}")
+                if attempt == 0:
+                    time.sleep(3)
             if last_err is not None:
                 raise TranscriptionUnavailableError(f"Gemini transcription temporarily unavailable: {last_err}")
         finally:
@@ -218,7 +231,7 @@ class TranscriptionService:
 
         try:
             chunk_results: List[tuple[float, Dict[str, Any], str]] = []
-            max_workers = min(4, total_chunks)
+            max_workers = min(2, total_chunks)
             with ThreadPoolExecutor(max_workers=max_workers) as pool:
                 future_map = {
                     pool.submit(self._transcribe_single_chunk_gemini, client, chunk_path, language): offset_sec
