@@ -21,6 +21,15 @@ export default function SettingsPage() {
   const [avatarUrlDraft, setAvatarUrlDraft] = React.useState<string | null>(null);
   const [defaultRatioDraft, setDefaultRatioDraft] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
+  const [setupPlatform, setSetupPlatform] = React.useState<string | null>(null);
+
+  const OAUTH_ENV_HINTS: Record<string, string> = {
+    youtube: "YOUTUBE_CLIENT_ID & YOUTUBE_CLIENT_SECRET (Google Cloud Console)",
+    instagram: "INSTAGRAM_CLIENT_ID & INSTAGRAM_CLIENT_SECRET (Meta Developer App)",
+    tiktok: "TIKTOK_CLIENT_KEY & TIKTOK_CLIENT_SECRET (TikTok Developer Portal)",
+    facebook: "FACEBOOK_APP_ID & FACEBOOK_APP_SECRET (Meta Developer App)",
+    linkedin: "LINKEDIN_CLIENT_ID & LINKEDIN_CLIENT_SECRET (LinkedIn Developers)",
+  };
 
   const fullName = fullNameDraft ?? user?.full_name ?? "";
   const avatarUrl = avatarUrlDraft ?? user?.avatar_url ?? "";
@@ -148,23 +157,49 @@ export default function SettingsPage() {
               </span>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {(socialData?.accounts || []).map((acc: any) => (
-                <div
-                  key={acc.platform}
-                  className="p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-between gap-2 text-xs"
-                >
-                  <div>
-                    <p className="font-semibold capitalize">{acc.platform}</p>
-                    <p className="text-[11px] text-[var(--text-muted)]">
-                      Preset: {acc.preset.aspect_ratio} • {acc.preset.resolution} •{" "}
-                      {acc.oauth_configured ? "OAuth Configured" : "OAuth credentials unset"}
-                    </p>
+              {(socialData?.accounts || []).map((acc: any) => {
+                const showSetup = setupPlatform === acc.platform;
+                return (
+                  <div
+                    key={acc.platform}
+                    className="p-3 rounded-xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] space-y-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold capitalize">{acc.platform}</p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          Preset: {acc.preset.aspect_ratio} • {acc.preset.resolution} •{" "}
+                          {acc.oauth_configured ? "OAuth Ready" : "Export Preset Ready"}
+                        </p>
+                      </div>
+                      {acc.oauth_configured ? (
+                        <Button size="sm" variant="secondary" onClick={() => connectSocial(acc.platform)}>
+                          <Globe className="w-3 h-3" /> {acc.status === "connected" ? "Connected" : "Connect"}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setSetupPlatform(showSetup ? null : acc.platform)}
+                        >
+                          <Wrench className="w-3 h-3" /> {showSetup ? "Hide Setup" : "Setup OAuth"}
+                        </Button>
+                      )}
+                    </div>
+                    {showSetup && !acc.oauth_configured && (
+                      <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/10 text-[11px] text-[var(--text-secondary)] space-y-1">
+                        <p className="text-white font-medium">Direct publishing requires official OAuth credentials:</p>
+                        <p className="font-mono text-[10px] text-white/80">
+                          {OAUTH_ENV_HINTS[acc.platform] || "Add platform OAuth keys in backend/.env"}
+                        </p>
+                        <p className="text-[var(--text-muted)]">
+                          Until OAuth is added, export your {acc.preset.aspect_ratio} ({acc.preset.resolution}) MP4 directly from AI Clipping Studio and upload to {acc.label}.
+                        </p>
+                      </div>
+                    )}
                   </div>
-                  <Button size="sm" variant="secondary" onClick={() => connectSocial(acc.platform)}>
-                    <Globe className="w-3 h-3" /> {acc.status === "connected" ? "Connected" : "Connect"}
-                  </Button>
-                </div>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
         </div>
