@@ -1,0 +1,65 @@
+from contextlib import asynccontextmanager
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api import (
+    routes_analytics,
+    routes_assistant,
+    routes_auth,
+    routes_billing,
+    routes_captions,
+    routes_clipping,
+    routes_editor,
+    routes_exports,
+    routes_health,
+    routes_notifications,
+    routes_projects,
+    routes_social,
+    routes_templates,
+    routes_thumbnails,
+    routes_workspaces,
+)
+from app.core.config import get_settings
+from app.core.rate_limit import enforce_rate_limit
+from app.db.database import init_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+settings = get_settings()
+
+app = FastAPI(
+    title="CLIPFORGE API",
+    description="AI-Powered Video Clipping & Editing Platform Backend",
+    version="1.0.0",
+    lifespan=lifespan,
+    dependencies=[Depends(enforce_rate_limit)],
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(routes_health.router)
+app.include_router(routes_auth.router)
+app.include_router(routes_projects.router)
+app.include_router(routes_clipping.router)
+app.include_router(routes_editor.router)
+app.include_router(routes_captions.router)
+app.include_router(routes_templates.router)
+app.include_router(routes_thumbnails.router)
+app.include_router(routes_assistant.router)
+app.include_router(routes_exports.router)
+app.include_router(routes_analytics.router)
+app.include_router(routes_workspaces.router)
+app.include_router(routes_billing.router)
+app.include_router(routes_social.router)
+app.include_router(routes_notifications.router)

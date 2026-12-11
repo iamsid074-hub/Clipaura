@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+frontend/.next/
+frontend/out/
+backend/.venv/
+backend/__pycache__/
+**/__pycache__/
+*.pyc
+
+# Environment & Secrets
+.env
+.env.local
+frontend/.env.local
+backend/.env
+
+# Local databases & media storage
+backend/clipforge.db
+backend/clipforge.db-*
+backend/storage/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

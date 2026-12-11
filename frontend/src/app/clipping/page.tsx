@@ -1,0 +1,907 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { AnimatePresence, motion } from "framer-motion";
+import {
+  AlertTriangle,
+  Check,
+  CheckSquare,
+  Clock,
+  Download,
+  Film,
+  Languages,
+  Layers,
+  Loader2,
+  Minus,
+  MoreHorizontal,
+  Pencil,
+  Play,
+  Plus,
+  RectangleVertical,
+  RefreshCw,
+  Scissors,
+  SlidersHorizontal,
+  Sparkles,
+  Square,
+  Wand2,
+  X,
+  XCircle,
+} from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input, Select } from "@/components/ui/input";
+import { ExportModal } from "@/components/export/export-modal";
+import { AIAssistantModal } from "@/components/assistant/ai-assistant-drawer";
+import { apiRequest, mediaUrl } from "@/lib/api";
+import { useAuthStore } from "@/store/auth-store";
+import { YouTubePlayer } from "@/components/player/youtube-player";
+import { formatDuration } from "@/lib/utils";
+import { toast } from "@/components/ui/toast";
+
+const CATEGORIES = [
+  "all",
+  "Funny moments",
+  "Emotional moments",
+  "Educational moments",
+  "Interesting opinions",
+  "Controversial discussions",
+  "Important explanations",
+  "Strong reactions",
+  "Storytelling",
+  "Unexpected moments",
+  "Motivational statements",
+  "Questions and answers",
+  "Gaming highlights",
+  "Podcast highlights",
+];
+
+const PIPELINE_STAGES = [
+  { key: "extracting_audio", label: "Extract Audio" },
+  { key: "transcribing_speech", label: "Transcribe Speech" },
+  { key: "analyzing_with_ai", label: "Gemini AI Analysis" },
+  { key: "detecting_subjects", label: "Face & Subject Reframing" },
+  { key: "generating_preview_clips", label: "FFmpeg Clip Previews" },
+  { key: "completed", label: "Ready" },
+];
+
+function ClippingStudioInner() {
+  const params = useSearchParams();
+  const queryClient = useQueryClient();
+  const { user } = useAuthStore();
+  const urlProjectId = params.get("projectId") || "";
+
+  const [manualProjectId, setManualProjectId] = React.useState<string | null>(null);
+  const [mode, setMode] = React.useState<"automatic" | "manual">("automatic");
+  const [clipLength, setClipLength] = React.useState("medium");
+  const [category, setCategory] = React.useState("all");
+  const [maxClips, setMaxClips] = React.useState(6);
+  const [language, setLanguage] = React.useState("auto");
+  const [aspectRatio, setAspectRatio] = React.useState("9:16");
+
+  // Manual clip state
+  const [manualTitle, setManualTitle] = React.useState("");
+  const [manualStart, setManualStart] = React.useState(0);
+  const [manualEnd, setManualEnd] = React.useState(15);
+  const [manualCreating, setManualCreating] = React.useState(false);
+
+  const [activeClip, setActiveClip] = React.useState<any>(null);
+  const [editingClipId, setEditingClipId] = React.useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = React.useState("");
+  const [selectedForBatch, setSelectedForBatch] = React.useState<string[]>([]);
+  const [headerMenuOpen, setHeaderMenuOpen] = React.useState(false);
+  const [openClipMenuId, setOpenClipMenuId] = React.useState<string | null>(null);
+  const [exportOpen, setExportOpen] = React.useState(false);
+  const [assistantOpen, setAssistantOpen] = React.useState(false);
+
+  React.useEffect(() => {
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-clipping-menu]")) {
+        setHeaderMenuOpen(false);
+        setOpenClipMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setHeaderMenuOpen(false);
+        setOpenClipMenuId(null);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
+  const { data: projectsData } = useQuery({
+    queryKey: ["projects"],
+    queryFn: () => apiRequest<{ projects: any[] }>("/api/projects"),
+    enabled: Boolean(user),
+  });
+
+  const projects = projectsData?.projects || [];
+  const effectiveProjectId = manualProjectId ?? (urlProjectId || projects[0]?.id || "");
+  const selectedProjectId = effectiveProjectId;
+
+  const { data: resultsData, refetch } = useQuery({
+    queryKey: ["clipping-results", effectiveProjectId],
+    queryFn: () =>
+      apiRequest<{ project?: any; jobs: any[]; moments: any[]; clips: any[] }>(
+        `/api/clipping/projects/${effectiveProjectId}/results`
+      ),
+    enabled: Boolean(effectiveProjectId && user),
+    refetchInterval: (query) => {
+      const latest = query.state.data?.jobs?.[0];
+      return latest && ["queued", "running"].includes(latest.status) ? 1500 : false;
+    },
+  });
+
+  const jobs = resultsData?.jobs || [];
+  const latestJob = jobs[0] || null;
+  const moments = resultsData?.moments || [];
+  const clips = resultsData?.clips || [];
+  const currentProject = resultsData?.project || projects.find((p) => p.id === effectiveProjectId);
+  const isYoutubeProject = currentProject?.source_video?.mime_type === "video/youtube-embed";
+  const youtubeVideoId = isYoutubeProject
+    ? String(currentProject?.source_video?.storage_path || "").replace(/^youtube:/, "")
+    : "";
+  const currentClip = activeClip || clips[0] || null;
+  const previewAspect = currentClip?.aspect_ratio || aspectRatio || "9:16";
+  const previewBoxClass =
+    previewAspect === "9:16"
+      ? "aspect-[9/16] h-[400px]"
+      : previewAspect === "4:5"
+        ? "aspect-[4/5] h-[390px]"
+        : previewAspect === "1:1"
+          ? "aspect-square h-[360px]"
+          : previewAspect === "4:3"
+            ? "aspect-[4/3] w-full max-w-xl"
+            : "aspect-video w-full max-w-2xl";
+
+  const startAnalyze = async () => {
+    if (!effectiveProjectId) return;
+    try {
+      await apiRequest(`/api/clipping/projects/${effectiveProjectId}/analyze`, {
+        method: "POST",
+        body: JSON.stringify({
+          clip_length: clipLength,
+          min_score: 0,
+          category,
+          max_clips: maxClips,
+          language,
+          aspect_ratio: aspectRatio,
+          mode,
+        }),
+      });
+      toast("AI analysis job started", "info");
+      refetch();
+    } catch (err: any) {
+      toast(err.message, "error");
+    }
+  };
+
+  const createManualClip = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!effectiveProjectId) return;
+    setManualCreating(true);
+    try {
+      const res = await apiRequest<{ clip: any }>(
+        `/api/clipping/projects/${effectiveProjectId}/manual-clip`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: manualTitle || "Custom Clip",
+            start_time: Number(manualStart),
+            end_time: Number(manualEnd),
+            aspect_ratio: aspectRatio,
+          }),
+        }
+      );
+      toast(`Created clip "${res.clip.title}"`, "success");
+      setManualTitle("");
+      setActiveClip(res.clip);
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
+    } catch (err: any) {
+      toast(err.message, "error");
+    } finally {
+      setManualCreating(false);
+    }
+  };
+
+  const toggleBatchSelect = (id: string) => {
+    setSelectedForBatch((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const momentById = React.useMemo(() => {
+    const map: Record<string, any> = {};
+    moments.forEach((m: any) => {
+      map[m.id] = m;
+    });
+    return map;
+  }, [moments]);
+
+  return (
+    <AppShell
+      title="AI Clipping Studio"
+      breadcrumbs={[{ label: "Studio", href: "/dashboard" }, { label: "AI Clipping" }]}
+      actions={
+        <div className="flex items-center gap-2">
+          {selectedForBatch.length > 0 && (
+            <Button size="sm" variant="secondary" onClick={() => setExportOpen(true)}>
+              <Download className="w-3.5 h-3.5" /> Export Selected ({selectedForBatch.length})
+            </Button>
+          )}
+          {selectedProjectId && (
+            <Button size="sm" variant="outline" onClick={() => setAssistantOpen(true)}>
+              <Wand2 className="w-3.5 h-3.5" /> Content Assistant
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-start">
+        {/* LEFT COLUMN: Clip Settings */}
+        <div className="w-full lg:flex-1 lg:min-w-[320px] space-y-5">
+          <Card className="rounded-3xl p-1">
+            <CardHeader className="flex flex-row items-center justify-between pb-3">
+              <p className="text-lg font-bold tracking-tight">Clip Settings</p>
+              {latestJob && (
+                <Badge
+                  variant={
+                    latestJob.status === "completed"
+                      ? "green"
+                      : latestJob.status === "failed"
+                        ? "red"
+                        : latestJob.status === "cancelled"
+                          ? "amber"
+                          : "blue"
+                  }
+                >
+                  {latestJob.status === "completed" ? "Ready" : `${latestJob.status} (${latestJob.progress}%)`}
+                </Badge>
+              )}
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div>
+                <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                  <Film className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Source Project
+                </label>
+                <Select
+                  value={effectiveProjectId}
+                  onChange={(e) => {
+                    setManualProjectId(e.target.value);
+                    setActiveClip(null);
+                  }}
+                >
+                  {projects.length === 0 && <option value="">No projects available</option>}
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} ({formatDuration(p.duration_seconds)})
+                    </option>
+                  ))}
+                </Select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-xs">
+                <button
+                  type="button"
+                  onClick={() => setMode("automatic")}
+                  className={`py-2.5 px-3 rounded-xl font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-all ${mode === "automatic"
+                    ? "bg-white text-[#09090b] shadow-[0_2px_12px_rgba(255,255,255,0.18)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" /> AI Automatic
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode("manual")}
+                  className={`py-2.5 px-3 rounded-xl font-medium cursor-pointer flex items-center justify-center gap-1.5 transition-all ${mode === "manual"
+                    ? "bg-white text-[#09090b] shadow-[0_2px_12px_rgba(255,255,255,0.18)]"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" /> Manual Timestamp
+                </button>
+              </div>
+
+              {mode === "automatic" ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                        <Clock className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Clip Duration
+                      </label>
+                      <Select value={clipLength} onChange={(e) => setClipLength(e.target.value)}>
+                        <option value="short">Short (15–30s)</option>
+                        <option value="medium">Medium (30–60s)</option>
+                        <option value="long">Long (60–120s)</option>
+                      </Select>
+                    </div>
+                    <div>
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                        <RectangleVertical className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Aspect Ratio
+                      </label>
+                      <Select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)}>
+                        <option value="9:16">9:16 Vertical</option>
+                        <option value="16:9">16:9 Landscape</option>
+                        <option value="1:1">1:1 Square</option>
+                        <option value="4:5">4:5 Portrait</option>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                      <Layers className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Moment Category
+                    </label>
+                    <Select value={category} onChange={(e) => setCategory(e.target.value)}>
+                      {CATEGORIES.map((c) => (
+                        <option key={c} value={c}>
+                          {c === "all" ? "All Categories" : c}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                        <Layers className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Clips to Generate
+                      </label>
+                      <div className="h-10 px-2 rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] flex items-center justify-between">
+                        <button
+                          type="button"
+                          onClick={() => setMaxClips((c) => Math.max(1, c - 1))}
+                          className="w-7 h-7 rounded-full bg-white/6 hover:bg-white/12 flex items-center justify-center text-[var(--text-secondary)] hover:text-white cursor-pointer transition-colors"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="text-sm font-semibold tabular-nums">{maxClips}</span>
+                        <button
+                          type="button"
+                          onClick={() => setMaxClips((c) => Math.min(20, c + 1))}
+                          className="w-7 h-7 rounded-full bg-white/6 hover:bg-white/12 flex items-center justify-center text-[var(--text-secondary)] hover:text-white cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] mb-2">
+                        <Languages className="w-3.5 h-3.5 text-[var(--text-muted)]" /> Speech Language
+                      </label>
+                      <Select value={language} onChange={(e) => setLanguage(e.target.value)}>
+                        <option value="auto">Auto-Detect</option>
+                        <option value="en">English</option>
+                        <option value="hi">Hindi</option>
+                        <option value="hinglish">Hinglish</option>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <Button onClick={startAnalyze} disabled={!effectiveProjectId} size="lg" className="w-full rounded-2xl h-11 text-sm font-semibold">
+                    <Sparkles className="w-4 h-4" /> Find Viral Moments
+                  </Button>
+                </div>
+              ) : (
+                <form onSubmit={createManualClip} className="space-y-3">
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      Clip Title
+                    </label>
+                    <Input
+                      required
+                      placeholder="Key Insight Clip"
+                      value={manualTitle}
+                      onChange={(e) => setManualTitle(e.target.value)}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                        Start (seconds)
+                      </label>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        value={manualStart}
+                        onChange={(e) => setManualStart(Number(e.target.value))}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                        End (seconds)
+                      </label>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        min={0.5}
+                        value={manualEnd}
+                        onChange={(e) => setManualEnd(Number(e.target.value))}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                      Aspect Ratio
+                    </label>
+                    <Select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value)}>
+                      <option value="9:16">9:16 Vertical</option>
+                      <option value="16:9">16:9 Landscape</option>
+                      <option value="1:1">1:1 Square</option>
+                      <option value="4:5">4:5 Portrait</option>
+                    </Select>
+                  </div>
+                  <Button type="submit" disabled={!selectedProjectId || manualCreating} className="w-full">
+                    <Scissors className="w-4 h-4" />{" "}
+                    {manualCreating ? "Cutting with FFmpeg..." : "Create Clip with FFmpeg"}
+                  </Button>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* Job Progress Panel — shown when running, failed, or cancelled */}
+          {latestJob && latestJob.status !== "completed" && (
+            <Card>
+              <CardHeader className="py-3 flex flex-row items-center justify-between">
+                <span className="text-xs font-semibold">Analysis Pipeline</span>
+                <Badge
+                  variant={
+                    latestJob.status === "completed"
+                      ? "green"
+                      : latestJob.status === "failed"
+                        ? "red"
+                        : latestJob.status === "cancelled"
+                          ? "amber"
+                          : "blue"
+                  }
+                >
+                  {latestJob.status} ({latestJob.progress}%)
+                </Badge>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="h-1.5 rounded-full bg-white/5 overflow-hidden">
+                  <div
+                    className={`h-full transition-all ${latestJob.status === "failed" ? "bg-red-500" : "bg-blue-500"
+                      }`}
+                    style={{ width: `${latestJob.progress}%` }}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  {PIPELINE_STAGES.map((st, idx) => {
+                    const active = latestJob.current_stage === st.key;
+                    return (
+                      <div key={st.key} className="flex items-center justify-between text-[11px]">
+                        <span className={active ? "text-blue-400 font-medium" : "text-[var(--text-muted)]"}>
+                          {idx + 1}. {st.label}
+                        </span>
+                        {active && latestJob.status === "running" && (
+                          <Loader2 className="w-3 h-3 animate-spin text-blue-400" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {latestJob.error_message && (
+                  <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span>{latestJob.error_message}</span>
+                  </div>
+                )}
+
+                <div className="flex gap-2">
+                  {["queued", "running"].includes(latestJob.status) && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      className="flex-1"
+                      onClick={async () => {
+                        await apiRequest(`/api/clipping/jobs/${latestJob.id}/cancel`, { method: "POST" });
+                        refetch();
+                      }}
+                    >
+                      <XCircle className="w-3.5 h-3.5" /> Cancel
+                    </Button>
+                  )}
+                  {["failed", "cancelled"].includes(latestJob.status) && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      className="flex-1"
+                      onClick={async () => {
+                        await apiRequest(`/api/clipping/jobs/${latestJob.id}/retry`, { method: "POST" });
+                        refetch();
+                      }}
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" /> Retry Job
+                    </Button>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+
+        {/* CENTER COLUMN: Full-Height Vertical Video Player (Snug width, zero wasted gap) */}
+        <div className="w-full lg:w-auto shrink-0 flex flex-col items-center justify-start gap-2.5">
+          {isYoutubeProject && youtubeVideoId ? (
+            <div className="flex flex-col items-center gap-2">
+              <div className={`${previewBoxClass} max-h-[calc(100vh-10rem)] w-auto rounded-3xl overflow-hidden border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.65)]`}>
+                <YouTubePlayer
+                  videoId={youtubeVideoId}
+                  startTime={currentClip?.start_time || 0}
+                  endTime={currentClip?.end_time || undefined}
+                  aspectRatio={previewAspect}
+                  focusX={currentClip?.focus_x ?? 0.5}
+                />
+              </div>
+              <p className="text-[11px] text-blue-300/90 text-center max-w-[260px]">
+                YouTube Link Mode — attach an authorized MP4 in Export to render downloadable files.
+              </p>
+            </div>
+          ) : currentClip?.preview_url || currentProject?.source_video ? (
+            <video
+              key={currentClip?.preview_url || currentProject?.source_video?.storage_path}
+              controls
+              className="h-[calc(100vh-10rem)] max-h-[700px] min-h-[440px] w-auto max-w-full rounded-3xl border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.65)] object-contain"
+              src={mediaUrl(
+                currentClip?.preview_url || `/api/media/${currentProject?.source_video?.storage_path}`
+              )}
+            />
+          ) : (
+            <div className="h-[520px] aspect-[9/16] rounded-3xl border border-dashed border-white/12 bg-black/30 flex flex-col items-center justify-center text-xs text-[var(--text-muted)] p-6 text-center">
+              <Play className="w-9 h-9 mb-2.5 opacity-40" />
+              Select or upload a project to preview vertical footage
+            </div>
+          )}
+
+          {currentClip && (
+            <div className="text-center px-2 max-w-[300px]">
+              <p className="text-xs font-semibold truncate">{currentClip.title}</p>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                {formatDuration(currentClip.start_time)} – {formatDuration(currentClip.end_time)} ({currentClip.duration}s) • {currentClip.aspect_ratio}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN: Generated Clips Card (Matching Left Card Style) */}
+        <div className="w-full lg:flex-1 lg:min-w-[320px]">
+          <Card className="rounded-3xl p-1">
+            <CardHeader className="pb-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold tracking-tight">
+                  Generated Clips ({clips.length})
+                </h2>
+                {clips.length > 0 && (
+                  <div className="relative" data-clipping-menu onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenClipMenuId(null);
+                        setHeaderMenuOpen((prev) => !prev);
+                      }}
+                      className="w-8 h-8 rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/[0.1] text-white flex items-center justify-center transition-colors cursor-pointer"
+                      aria-label="Clip list actions"
+                    >
+                      <MoreHorizontal className="w-4 h-4" />
+                    </button>
+                    <AnimatePresence>
+                      {headerMenuOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                          animate={{ opacity: 1, y: 0, scale: 1 }}
+                          exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                          transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
+                          className="absolute right-0 top-full mt-2 w-48 rounded-2xl liquid-glass p-1.5 z-40 space-y-0.5 origin-top-right"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedForBatch(
+                                selectedForBatch.length === clips.length ? [] : clips.map((c: any) => c.id)
+                              );
+                              setHeaderMenuOpen(false);
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 transition-colors cursor-pointer"
+                          >
+                            {selectedForBatch.length === clips.length ? "Deselect All" : "Select All"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedForBatch(clips.map((c: any) => c.id));
+                              setHeaderMenuOpen(false);
+                              setExportOpen(true);
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 transition-colors flex items-center gap-2 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" /> Export All
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setHeaderMenuOpen(false);
+                              const res = await apiRequest<{ removed: number }>(
+                                `/api/clipping/projects/${selectedProjectId}/deduplicate`,
+                                { method: "POST" }
+                              );
+                              toast(
+                                res.removed > 0
+                                  ? `Removed ${res.removed} duplicate clip(s)`
+                                  : "No duplicate clips found",
+                                "info"
+                              );
+                              refetch();
+                            }}
+                            className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                          >
+                            Remove Duplicates
+                          </button>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+                )}
+              </div>
+            </CardHeader>
+
+            <CardContent className={`space-y-3 max-h-[calc(100vh-14rem)] overflow-y-auto ${clips.length > 0 ? "pb-28" : ""}`}>
+              {clips.length === 0 ? (
+                <div className="py-10 text-center text-xs text-[var(--text-muted)] space-y-2">
+                  {latestJob?.status === "completed" ? (
+                    <p className="text-amber-300">
+                      Analysis completed with 0 clips. Try switching Speech Language or increasing Clip Duration and click <strong>Find Viral Moments</strong> again.
+                    </p>
+                  ) : (
+                    <p>
+                      Click <strong>Find Viral Moments</strong> or switch to Manual Timestamp mode to cut a real clip with FFmpeg.
+                    </p>
+                  )}
+                </div>
+              ) : (
+                clips.map((clip: any, idx: number) => {
+                  const checked = selectedForBatch.includes(clip.id);
+                  const isEditingTitle = editingClipId === clip.id;
+                  const isMenuOpen = openClipMenuId === clip.id;
+                  const openUpward = idx > 0 && idx === clips.length - 1;
+                  return (
+                    <div
+                      key={clip.id}
+                      onClick={() => setActiveClip(clip)}
+                      className={`p-4 rounded-3xl border cursor-pointer transition-all space-y-2.5 ${currentClip?.id === clip.id
+                        ? "border-white/45 bg-white/[0.07]"
+                        : "border-[var(--border-subtle)] bg-[var(--bg-secondary)] hover:border-white/20"
+                        }`}
+                    >
+                      {/* Row 1: Checkbox + Larger Title + 3-Dots Menu */}
+                      <div className="flex items-start justify-between gap-3">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleBatchSelect(clip.id);
+                          }}
+                          className="mt-1 text-[var(--text-secondary)] hover:text-white cursor-pointer shrink-0"
+                          title="Select clip"
+                        >
+                          {checked ? (
+                            <CheckSquare className="w-4 h-4 text-white" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+
+                        <div className="flex-1 min-w-0">
+                          {isEditingTitle ? (
+                            <form
+                              onClick={(e) => e.stopPropagation()}
+                              onSubmit={async (e) => {
+                                e.preventDefault();
+                                if (!editingTitle.trim()) return;
+                                try {
+                                  await apiRequest(`/api/clipping/clips/${clip.id}`, {
+                                    method: "PATCH",
+                                    body: JSON.stringify({ title: editingTitle.trim() }),
+                                  });
+                                  setEditingClipId(null);
+                                  toast("Title updated", "success");
+                                  refetch();
+                                } catch (err: any) {
+                                  toast(err.message, "error");
+                                }
+                              }}
+                              className="flex items-center gap-1.5"
+                            >
+                              <Input
+                                autoFocus
+                                value={editingTitle}
+                                onChange={(e) => setEditingTitle(e.target.value)}
+                                className="h-9 text-sm rounded-full"
+                              />
+                              <button
+                                type="submit"
+                                className="w-8 h-8 rounded-full bg-white text-[#09090b] flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <Check className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingClipId(null)}
+                                className="w-8 h-8 rounded-full bg-white/10 text-white flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </form>
+                          ) : (
+                            <h3 className="text-base font-semibold text-white leading-snug break-words">
+                              {clip.title}
+                            </h3>
+                          )}
+                        </div>
+
+                        <div className="relative shrink-0" data-clipping-menu onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setHeaderMenuOpen(false);
+                              setOpenClipMenuId(isMenuOpen ? null : clip.id);
+                            }}
+                            className="w-8 h-8 rounded-full border border-white/12 bg-white/[0.04] hover:bg-white/[0.1] text-white flex items-center justify-center transition-colors cursor-pointer"
+                            aria-label="Clip options"
+                          >
+                            <MoreHorizontal className="w-4 h-4" />
+                          </button>
+                          <AnimatePresence>
+                            {isMenuOpen && (
+                              <motion.div
+                                initial={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.96 }}
+                                animate={{ opacity: 1, y: 0, scale: 1 }}
+                                exit={{ opacity: 0, y: openUpward ? 6 : -6, scale: 0.96 }}
+                                transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
+                                className={`absolute right-0 ${
+                                  openUpward ? "bottom-full mb-2 origin-bottom-right" : "top-full mt-2 origin-top-right"
+                                } w-44 rounded-2xl liquid-glass p-1.5 z-40 space-y-0.5`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenClipMenuId(null);
+                                    setActiveClip(clip);
+                                  }}
+                                  className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 transition-colors flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Play className="w-3.5 h-3.5" /> Preview
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isYoutubeProject}
+                                  onClick={async () => {
+                                    setOpenClipMenuId(null);
+                                    try {
+                                      await apiRequest(`/api/clipping/clips/${clip.id}/regenerate`, {
+                                        method: "POST",
+                                      });
+                                      toast(`Regenerated "${clip.title}"`, "success");
+                                      refetch();
+                                    } catch (err: any) {
+                                      toast(err.message, "error");
+                                    }
+                                  }}
+                                  className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 disabled:opacity-40 transition-colors flex items-center gap-2 cursor-pointer"
+                                >
+                                  <RefreshCw className="w-3.5 h-3.5" /> Regenerate
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenClipMenuId(null);
+                                    setSelectedForBatch([clip.id]);
+                                    setExportOpen(true);
+                                  }}
+                                  className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 transition-colors flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" /> Export
+                                </button>
+                              </motion.div>
+                            )}
+                          </AnimatePresence>
+                        </div>
+                      </div>
+
+                      {/* Row 2: Metadata + Edit Title */}
+                      <div className="flex flex-wrap items-center gap-3 pl-7 text-xs text-[var(--text-secondary)]">
+                        <span className="font-medium tabular-nums">
+                          {formatDuration(clip.start_time)} – {formatDuration(clip.end_time)} ({clip.duration}s)
+                        </span>
+                        <span className="text-[var(--text-muted)]">•</span>
+                        <span className="font-medium">{clip.aspect_ratio}</span>
+                        <span className="text-[var(--text-muted)]">•</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingClipId(clip.id);
+                            setEditingTitle(clip.title);
+                          }}
+                          className="inline-flex items-center gap-1 text-white/85 hover:text-white font-medium cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit Title
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </CardContent>
+
+            {clips.length > 0 && (
+              <div className="px-5 pb-5 pt-2">
+                <Button
+                  size="lg"
+                  className="w-full rounded-2xl h-11 text-sm font-semibold"
+                  onClick={() => {
+                    if (selectedForBatch.length === 0 && currentClip) {
+                      setSelectedForBatch([currentClip.id]);
+                    }
+                    setExportOpen(true);
+                  }}
+                >
+                  <Download className="w-4 h-4" />{" "}
+                  {selectedForBatch.length > 0
+                    ? `Export Selected (${selectedForBatch.length})`
+                    : currentClip
+                      ? "Export Active Clip"
+                      : "Export All Clips"}
+                </Button>
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+
+      {effectiveProjectId && (
+        <>
+          <ExportModal
+            open={exportOpen}
+            onClose={() => setExportOpen(false)}
+            projectId={effectiveProjectId}
+            clipIds={selectedForBatch}
+            defaultAspectRatio={aspectRatio}
+          />
+          <AIAssistantModal
+            open={assistantOpen}
+            onClose={() => setAssistantOpen(false)}
+            projectId={effectiveProjectId}
+            clipId={currentClip?.id}
+          />
+        </>
+      )}
+    </AppShell>
+  );
+}
+
+export default function ClippingPage() {
+  return (
+    <React.Suspense fallback={<div className="min-h-screen bg-[#09090b]" />}>
+      <ClippingStudioInner />
+    </React.Suspense>
+  );
+}
