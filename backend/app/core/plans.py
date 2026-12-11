@@ -60,5 +60,24 @@ PLAN_LIMITS: Dict[str, Dict[str, Any]] = {
 }
 
 
+UNLIMITED_PLAN: Dict[str, Any] = {
+    "name": "Owner Unlimited",
+    "price_monthly_usd": 0,
+    "max_upload_size_mb": 10240,
+    "max_uploads_per_month": 999999,
+    "max_ai_minutes_per_month": 999999,
+    "max_exports_per_month": 999999,
+    "max_storage_mb": 1048576,
+    "max_resolution": "4k",
+    "batch_export": True,
+    "watermark": False,
+    "team_seats": 999,
+    "priority": "highest",
+}
+
+
 def get_plan_limits(plan_id: str) -> Dict[str, Any]:
-    return PLAN_LIMITS.get((plan_id or "free").lower(), PLAN_LIMITS["free"])
+    key = (plan_id or "free").lower()
+    if key == "unlimited":
+        return UNLIMITED_PLAN
+    return PLAN_LIMITS.get(key, PLAN_LIMITS["free"])

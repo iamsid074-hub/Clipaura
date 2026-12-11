@@ -19,7 +19,8 @@ class Settings(BaseSettings):
     BACKEND_PORT: int = 8000
     CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,https://clipauraa.vercel.app"
     JWT_SECRET: str = "clipforge-dev-secret-change-in-production-32bytes"
-    MAX_UPLOAD_SIZE_MB: int = 2048
+    ADMIN_EMAILS: str = ""
+    MAX_UPLOAD_SIZE_MB: int = 10240
     LOCAL_STORAGE_DIR: str = "./storage"
     LOCAL_DATABASE_URL: str = "sqlite:///./clipforge.db"
 
@@ -68,6 +69,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def admin_email_set(self) -> set[str]:
+        return {e.strip().lower() for e in self.ADMIN_EMAILS.split(",") if e.strip()}
 
     @property
     def storage_root(self) -> Path:

@@ -4,6 +4,7 @@ from fastapi import Depends, HTTPException, Header, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 
+from app.core.config import get_settings
 from app.core.plans import get_plan_limits
 from app.core.security import decode_token, extract_bearer_token
 from app.db.database import get_db
@@ -86,8 +87,13 @@ def verify_project_access(db: Session, project_id: str, user_id: str) -> Project
 
 
 def get_user_plan_and_usage(db: Session, user_id: str) -> Dict[str, Any]:
-    sub = db.query(Subscription).filter(Subscription.user_id == user_id).order_by(Subscription.created_at.desc()).first()
-    plan_id = sub.plan if sub else "free"
+    profile = db.query(Profile).filter(Profile.id == user_id).first()
+    if profile and (profile.email or "").strip().lower() in get_settings().admin_email_set:
+        plan_id = "unlimited"
+        sub = None
+    else:
+        sub = db.query(Subscription).filter(Subscription.user_id == user_id).order_by(Subscription.created_at.desc()).first()
+        plan_id = sub.plan if sub else "free"
     limits = get_plan_limits(plan_id)
     month = datetime.now(timezone.utc).strftime("%Y-%m")
     rows = (
