@@ -8,10 +8,10 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, verify_project_access
 from app.core.config import get_settings
 from app.db.database import get_db
-from app.db.models import ConnectedAccount, ExportRecord, Profile
+from app.db.models import Clip, ConnectedAccount, ExportRecord, Profile
 from app.db.storage import storage_service
 from app.schemas.api import SocialConnectRequest
 
@@ -32,7 +32,8 @@ YOUTUBE_SCOPES = [
 
 
 class YouTubePublishRequest(BaseModel):
-    export_id: str
+    export_id: str | None = None
+    clip_id: str | None = None
     title: str | None = None
     description: str = "Created with ClipAura"
     privacy_status: str = "unlisted"
@@ -253,13 +254,36 @@ def publish_to_youtube(
     user: Profile = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    export = (
-        db.query(ExportRecord)
-        .filter(ExportRecord.id == req.export_id, ExportRecord.user_id == user.id)
-        .first()
-    )
-    if not export:
-        raise HTTPException(status_code=404, detail="Exported video not found.")
+    file_rel: str | None = None
+    default_title: str = "ClipAura Short"
+    aspect_ratio: str = "9:16"
+
+    if req.export_id:
+        export = (
+            db.query(ExportRecord)
+            .filter(ExportRecord.id == req.export_id, ExportRecord.user_id == user.id)
+            .first()
+        )
+        if not export:
+            raise HTTPException(status_code=404, detail="Exported video not found.")
+        file_rel = export.file_path
+        default_title = export.title or default_title
+        aspect_ratio = export.aspect_ratio or aspect_ratio
+    elif req.clip_id:
+        clip = db.query(Clip).filter(Clip.id == req.clip_id).first()
+        if not clip:
+            raise HTTPException(status_code=404, detail="Clip not found.")
+        verify_project_access(db, clip.project_id, user.id)
+        if not clip.preview_path:
+            raise HTTPException(
+                status_code=400,
+                detail="This clip has no rendered MP4 yet. Export or regenerate the clip first.",
+            )
+        file_rel = clip.preview_path
+        default_title = clip.title or default_title
+        aspect_ratio = clip.aspect_ratio or aspect_ratio
+    else:
+        raise HTTPException(status_code=400, detail="Provide export_id or clip_id.")
 
     rec = (
         db.query(ConnectedAccount)
@@ -273,15 +297,15 @@ def publish_to_youtube(
     if not rec:
         raise HTTPException(status_code=400, detail="YouTube is not connected. Connect it in Settings first.")
 
-    video_path = storage_service.resolve_local_path(export.file_path)
+    video_path = storage_service.resolve_local_path(file_rel)
     if not video_path.exists():
-        raise HTTPException(status_code=404, detail="Exported MP4 file missing on server.")
+        raise HTTPException(status_code=404, detail="MP4 file missing on server.")
 
     access_token = _get_valid_youtube_token(db, rec)
     privacy = req.privacy_status if req.privacy_status in ("public", "unlisted", "private") else "unlisted"
-    title = (req.title or export.title or "ClipAura Short")[:100]
+    title = (req.title or default_title)[:100]
     description = (req.description or "Created with ClipAura")[:5000]
-    if "#Shorts" not in description and export.aspect_ratio == "9:16":
+    if "#Shorts" not in description and aspect_ratio == "9:16":
         description = f"{description}\n\n#Shorts".strip()
 
     file_size = video_path.stat().st_size
@@ -339,7 +363,7 @@ def publish_to_youtube(
 
     yt_url = (
         f"https://www.youtube.com/shorts/{video_id}"
-        if export.aspect_ratio == "9:16"
+        if aspect_ratio == "9:16"
         else f"https://www.youtube.com/watch?v={video_id}"
     )
     return {

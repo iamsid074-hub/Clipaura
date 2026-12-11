@@ -11,6 +11,7 @@ import {
   CheckSquare,
   Clock,
   Download,
+  ExternalLink,
   Film,
   Languages,
   Layers,
@@ -26,6 +27,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Upload,
   Wand2,
   X,
   XCircle,
@@ -95,6 +97,9 @@ function ClippingStudioInner() {
   const [selectedForBatch, setSelectedForBatch] = React.useState<string[]>([]);
   const [headerMenuOpen, setHeaderMenuOpen] = React.useState(false);
   const [openClipMenuId, setOpenClipMenuId] = React.useState<string | null>(null);
+  const [ytPrivacy, setYtPrivacy] = React.useState("unlisted");
+  const [ytPosting, setYtPosting] = React.useState(false);
+  const [ytPostedUrl, setYtPostedUrl] = React.useState<string | null>(null);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
 
@@ -125,6 +130,13 @@ function ClippingStudioInner() {
     queryFn: () => apiRequest<{ projects: any[] }>("/api/projects"),
     enabled: Boolean(user),
   });
+
+  const { data: socialData } = useQuery({
+    queryKey: ["social-accounts"],
+    queryFn: () => apiRequest<{ accounts: any[] }>("/api/social/accounts"),
+    enabled: Boolean(user),
+  });
+  const ytAccount = (socialData?.accounts || []).find((a: any) => a.platform === "youtube");
 
   const projects = projectsData?.projects || [];
   const effectiveProjectId = manualProjectId ?? (urlProjectId || projects[0]?.id || "");
@@ -853,7 +865,94 @@ function ClippingStudioInner() {
             </CardContent>
 
             {clips.length > 0 && (
-              <div className="px-5 pb-5 pt-2">
+              <div className="px-5 pb-5 pt-2 space-y-2.5">
+                {ytAccount?.status === "connected" ? (
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <div className="w-[116px] shrink-0">
+                        <Select
+                          value={ytPrivacy}
+                          onChange={(e) => setYtPrivacy(e.target.value)}
+                          className="h-11 rounded-2xl"
+                        >
+                          <option value="unlisted">Unlisted</option>
+                          <option value="public">Public</option>
+                          <option value="private">Private</option>
+                        </Select>
+                      </div>
+                      <Button
+                        size="lg"
+                        variant="secondary"
+                        disabled={ytPosting || isYoutubeProject}
+                        className="flex-1 rounded-2xl h-11 text-sm font-semibold"
+                        onClick={async () => {
+                          const targetIds =
+                            selectedForBatch.length > 0
+                              ? selectedForBatch
+                              : currentClip
+                              ? [currentClip.id]
+                              : [];
+                          if (targetIds.length === 0) return;
+                          setYtPosting(true);
+                          setYtPostedUrl(null);
+                          try {
+                            let lastUrl = "";
+                            for (const cid of targetIds) {
+                              const clipObj = clips.find((c: any) => c.id === cid);
+                              const res = await apiRequest<{ url: string }>("/api/social/youtube/publish", {
+                                method: "POST",
+                                body: JSON.stringify({
+                                  clip_id: cid,
+                                  title: clipObj?.title,
+                                  privacy_status: ytPrivacy,
+                                }),
+                              });
+                              lastUrl = res.url;
+                            }
+                            if (lastUrl) setYtPostedUrl(lastUrl);
+                            toast(
+                              `Posted ${targetIds.length} Short${targetIds.length > 1 ? "s" : ""} to ${
+                                ytAccount.account_name || "YouTube"
+                              }!`,
+                              "success"
+                            );
+                          } catch (err: any) {
+                            toast(err.message, "error");
+                          } finally {
+                            setYtPosting(false);
+                          }
+                        }}
+                      >
+                        {ytPosting ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" /> Posting to YouTube...
+                          </>
+                        ) : (
+                          <>
+                            <Upload className="w-4 h-4" /> Post to YouTube ({ytAccount.account_name || "Connected"})
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                    {ytPostedUrl && (
+                      <a
+                        href={ytPostedUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-full inline-flex items-center justify-center gap-1.5 text-xs text-white/90 hover:text-white underline underline-offset-4"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" /> View Uploaded Short on YouTube
+                      </a>
+                    )}
+                  </div>
+                ) : (
+                  <Link href="/settings" className="block">
+                    <Button size="lg" variant="secondary" className="w-full rounded-2xl h-10 text-xs font-medium">
+                      <Upload className="w-3.5 h-3.5" /> Connect YouTube in Settings to Post Shorts Directly
+                    </Button>
+                  </Link>
+                )}
+
                 <Button
                   size="lg"
                   className="w-full rounded-2xl h-11 text-sm font-semibold"
