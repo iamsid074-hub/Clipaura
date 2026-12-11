@@ -250,7 +250,16 @@ def execute_analysis_job(job_id: str) -> None:
                 for s in segs
             ]
         else:
-            tr_data = transcription_service.transcribe(audio_path, language=params.get("language", "auto"))
+            def _on_tr_progress(done: int, total: int) -> None:
+                if total > 0:
+                    pct = 35 + int(19 * (done / total))
+                    _update_job(db, job, "running", pct, "transcribing_speech")
+
+            tr_data = transcription_service.transcribe(
+                audio_path,
+                language=params.get("language", "auto"),
+                progress_cb=_on_tr_progress,
+            )
             tr = Transcript(
                 project_id=project.id,
                 source_video_id=source.id,

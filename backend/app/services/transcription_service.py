@@ -1,8 +1,9 @@
 import json
 import math
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from app.core.config import get_settings
 
@@ -24,7 +25,12 @@ class TranscriptionService:
     def __init__(self) -> None:
         self.settings = get_settings()
 
-    def transcribe(self, audio_path: Path, language: str = "auto") -> Dict[str, Any]:
+    def transcribe(
+        self,
+        audio_path: Path,
+        language: str = "auto",
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Dict[str, Any]:
         pref = self.settings.TRANSCRIPTION_PROVIDER.lower()
         if pref in ("auto", "whisper"):
             res = self._try_local_whisper(audio_path, language)
@@ -36,7 +42,7 @@ class TranscriptionService:
                 )
 
         if self.settings.gemini_configured:
-            return self._transcribe_with_gemini(audio_path, language)
+            return self._transcribe_with_gemini(audio_path, language, progress_cb=progress_cb)
 
         raise TranscriptionUnavailableError(
             "No transcription provider available. Configure GEMINI_API_KEY in backend/.env or install faster-whisper/openai-whisper locally."
@@ -188,7 +194,12 @@ class TranscriptionService:
                 pass
         return data, used_model
 
-    def _transcribe_with_gemini(self, audio_path: Path, language: str) -> Dict[str, Any]:
+    def _transcribe_with_gemini(
+        self,
+        audio_path: Path,
+        language: str,
+        progress_cb: Optional[Callable[[int, int], None]] = None,
+    ) -> Dict[str, Any]:
         from google import genai
         from app.services.ffmpeg_service import ffmpeg_service
 
@@ -203,10 +214,31 @@ class TranscriptionService:
         detected_lang = language if language != "auto" else "en"
         used_model = self.settings.GEMINI_MODEL
         seg_idx = 0
+        total_chunks = len(chunks)
 
         try:
-            for chunk_path, offset_sec in chunks:
-                data, used_model = self._transcribe_single_chunk_gemini(client, chunk_path, language)
+            chunk_results: List[tuple[float, Dict[str, Any], str]] = []
+            max_workers = min(4, total_chunks)
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                future_map = {
+                    pool.submit(self._transcribe_single_chunk_gemini, client, chunk_path, language): offset_sec
+                    for chunk_path, offset_sec in chunks
+                }
+                completed = 0
+                for fut in as_completed(future_map):
+                    offset_sec = future_map[fut]
+                    data, used_model = fut.result()
+                    chunk_results.append((offset_sec, data, used_model))
+                    completed += 1
+                    if progress_cb:
+                        try:
+                            progress_cb(completed, total_chunks)
+                        except Exception:
+                            pass
+
+            chunk_results.sort(key=lambda x: x[0])
+            for offset_sec, data, model_name in chunk_results:
+                used_model = model_name
                 if data.get("language"):
                     detected_lang = data["language"]
                 for seg in data.get("segments", []):

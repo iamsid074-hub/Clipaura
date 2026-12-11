@@ -190,9 +190,7 @@ class FFmpegService:
             "-i", str(audio_path),
             "-f", "segment",
             "-segment_time", str(chunk_seconds),
-            "-c:a", "libmp3lame",
-            "-ar", "16000",
-            "-ac", "1",
+            "-c", "copy",
             pattern,
         ]
         self._run(cmd)
