@@ -13,8 +13,10 @@ import {
   Download,
   ExternalLink,
   Film,
+  Hash,
   Languages,
   Layers,
+  ListOrdered,
   Loader2,
   Minus,
   MoreHorizontal,
@@ -23,6 +25,7 @@ import {
   Plus,
   RectangleVertical,
   RefreshCw,
+  Save,
   Scissors,
   SlidersHorizontal,
   Sparkles,
@@ -36,7 +39,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Input, Select } from "@/components/ui/input";
+import { Input, Select, Textarea } from "@/components/ui/input";
 import { ExportModal } from "@/components/export/export-modal";
 import { AIAssistantModal } from "@/components/assistant/ai-assistant-drawer";
 import { apiRequest, mediaUrl } from "@/lib/api";
@@ -98,8 +101,27 @@ function ClippingStudioInner() {
   const [headerMenuOpen, setHeaderMenuOpen] = React.useState(false);
   const [openClipMenuId, setOpenClipMenuId] = React.useState<string | null>(null);
   const [ytPrivacy, setYtPrivacy] = React.useState("unlisted");
-  const [ytPosting, setYtPosting] = React.useState(false);
-  const [ytPostedUrl, setYtPostedUrl] = React.useState<string | null>(null);
+  const [seoOpen, setSeoOpen] = React.useState(false);
+  const [seoDrafts, setSeoDrafts] = React.useState<
+    Record<string, { title?: string; description?: string; tags?: string }>
+  >({});
+  const [savingSeo, setSavingSeo] = React.useState(false);
+  const [generatingSeo, setGeneratingSeo] = React.useState(false);
+  const [uploadQueue, setUploadQueue] = React.useState<
+    Array<{
+      id: string;
+      clipId: string;
+      title: string;
+      description: string;
+      tags: string[];
+      privacy: string;
+      status: "queued" | "uploading" | "done" | "error";
+      url?: string;
+      error?: string;
+    }>
+  >([]);
+  const uploadQueueRef = React.useRef(uploadQueue);
+  const queueRunningRef = React.useRef(false);
   const [exportOpen, setExportOpen] = React.useState(false);
   const [assistantOpen, setAssistantOpen] = React.useState(false);
 
@@ -232,6 +254,146 @@ function ClippingStudioInner() {
     setSelectedForBatch((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
+  };
+
+  const activeClipId = (activeClip && clips.find((c: any) => c.id === activeClip.id)?.id) || clips[0]?.id || null;
+  const activeClipObj = React.useMemo(
+    () => clips.find((c: any) => c.id === activeClipId) || null,
+    [clips, activeClipId]
+  );
+
+  const activeDraft = activeClipObj ? seoDrafts[activeClipObj.id] : undefined;
+  const seoTitle = activeDraft?.title ?? activeClipObj?.title ?? "";
+  const seoDescription = activeDraft?.description ?? activeClipObj?.description ?? "";
+  const seoTags =
+    activeDraft?.tags ?? (Array.isArray(activeClipObj?.tags) ? activeClipObj.tags.join(", ") : "");
+
+  const updateActiveSeoDraft = (patch: { title?: string; description?: string; tags?: string }) => {
+    if (!activeClipObj) return;
+    setSeoDrafts((prev) => ({
+      ...prev,
+      [activeClipObj.id]: { ...prev[activeClipObj.id], ...patch },
+    }));
+  };
+
+  const saveClipSeo = async () => {
+    if (!activeClipObj) return;
+    setSavingSeo(true);
+    try {
+      await apiRequest(`/api/clipping/clips/${activeClipObj.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          title: seoTitle.trim() || activeClipObj.title,
+          description: seoDescription,
+          tags: seoTags,
+        }),
+      });
+      toast("Title, description & tags saved", "success");
+      refetch();
+    } catch (err: any) {
+      toast(err.message, "error");
+    } finally {
+      setSavingSeo(false);
+    }
+  };
+
+  const generateClipSeo = async () => {
+    if (!activeClipObj) return;
+    setGeneratingSeo(true);
+    try {
+      const res = await apiRequest<{ clip: any }>(`/api/clipping/clips/${activeClipObj.id}/generate-seo`, {
+        method: "POST",
+      });
+      setSeoDrafts((prev) => ({
+        ...prev,
+        [activeClipObj.id]: {
+          title: res.clip.title || "",
+          description: res.clip.description || "",
+          tags: Array.isArray(res.clip.tags) ? res.clip.tags.join(", ") : "",
+        },
+      }));
+      toast("Generated viral title, #hashtags & tags!", "success");
+      refetch();
+    } catch (err: any) {
+      toast(err.message, "error");
+    } finally {
+      setGeneratingSeo(false);
+    }
+  };
+
+  const processUploadQueue = async () => {
+    if (queueRunningRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      while (true) {
+        const nextItem = uploadQueueRef.current.find((item) => item.status === "queued");
+        if (!nextItem) break;
+        const next = uploadQueueRef.current.map((it) =>
+          it.id === nextItem.id ? { ...it, status: "uploading" as const } : it
+        );
+        uploadQueueRef.current = next;
+        setUploadQueue(next);
+        try {
+          const res = await apiRequest<{ url: string }>("/api/social/youtube/publish", {
+            method: "POST",
+            body: JSON.stringify({
+              clip_id: nextItem.clipId,
+              title: nextItem.title,
+              description: nextItem.description,
+              tags: nextItem.tags,
+              privacy_status: nextItem.privacy,
+            }),
+          });
+          const doneList = uploadQueueRef.current.map((it) =>
+            it.id === nextItem.id ? { ...it, status: "done" as const, url: res.url } : it
+          );
+          uploadQueueRef.current = doneList;
+          setUploadQueue(doneList);
+          toast(`Uploaded "${nextItem.title}" to YouTube!`, "success");
+        } catch (err: any) {
+          const errList = uploadQueueRef.current.map((it) =>
+            it.id === nextItem.id ? { ...it, status: "error" as const, error: err.message } : it
+          );
+          uploadQueueRef.current = errList;
+          setUploadQueue(errList);
+          toast(`Upload failed: ${err.message}`, "error");
+        }
+      }
+    } finally {
+      queueRunningRef.current = false;
+    }
+  };
+
+  const enqueueShortsUpload = (clipIds: string[]) => {
+    const toAdd = clipIds
+      .map((cid) => clips.find((c: any) => c.id === cid))
+      .filter(Boolean)
+      .map((c: any) => {
+        const draft = seoDrafts[c.id];
+        const title = (draft?.title ?? c.title ?? "").trim() || c.title;
+        const description = draft?.description ?? c.description ?? "";
+        const tags =
+          draft?.tags !== undefined
+            ? draft.tags.split(",").map((t) => t.trim().replace(/^#/, "")).filter(Boolean)
+            : Array.isArray(c.tags)
+            ? c.tags
+            : [];
+        return {
+          id: `${c.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          clipId: c.id,
+          title,
+          description,
+          tags,
+          privacy: ytPrivacy,
+          status: "queued" as const,
+        };
+      });
+    if (toAdd.length === 0) return;
+    const nextQueue = [...uploadQueueRef.current, ...toAdd];
+    uploadQueueRef.current = nextQueue;
+    setUploadQueue(nextQueue);
+    toast(`Added ${toAdd.length} Short${toAdd.length > 1 ? "s" : ""} to upload queue`, "info");
+    void processUploadQueue();
   };
 
   const momentById = React.useMemo(() => {
@@ -825,6 +987,30 @@ function ClippingStudioInner() {
                                   type="button"
                                   onClick={() => {
                                     setOpenClipMenuId(null);
+                                    setActiveClip(clip);
+                                    setSeoOpen(true);
+                                  }}
+                                  className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 transition-colors flex items-center gap-2 cursor-pointer"
+                                >
+                                  <Hash className="w-3.5 h-3.5" /> Tags & Description
+                                </button>
+                                {ytAccount?.status === "connected" && (
+                                  <button
+                                    type="button"
+                                    disabled={isYoutubeProject}
+                                    onClick={() => {
+                                      setOpenClipMenuId(null);
+                                      enqueueShortsUpload([clip.id]);
+                                    }}
+                                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-white hover:bg-white/10 disabled:opacity-40 transition-colors flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <ListOrdered className="w-3.5 h-3.5" /> Add to Upload Queue
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenClipMenuId(null);
                                     setSelectedForBatch([clip.id]);
                                     setExportOpen(true);
                                   }}
@@ -867,9 +1053,86 @@ function ClippingStudioInner() {
 
           {clips.length > 0 && (
             <Card className="rounded-3xl p-1 mt-auto">
-              <CardContent className="p-4 space-y-2.5">
+              <CardContent className="p-4 space-y-3">
+                {/* Tags & Description Toggle + Editor */}
+                {currentClip && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSeoOpen((o) => !o)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/90 hover:text-white cursor-pointer"
+                      >
+                        <Hash className="w-3.5 h-3.5" />
+                        {seoOpen ? "Hide Tags & Description" : "Tags & Description"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={generatingSeo}
+                        onClick={generateClipSeo}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white/10 hover:bg-white/15 text-[11px] font-medium text-white cursor-pointer disabled:opacity-50"
+                      >
+                        {generatingSeo ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3 h-3" />
+                        )}
+                        AI Viral SEO
+                      </button>
+                    </div>
+
+                    {seoOpen && (
+                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2.5 text-xs">
+                        <div>
+                          <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                            Viral Title
+                          </label>
+                          <Input
+                            value={seoTitle}
+                            onChange={(e) => updateActiveSeoDraft({ title: e.target.value })}
+                            placeholder="Curiosity-driven viral title..."
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                            Description & #Hashtags
+                          </label>
+                          <Textarea
+                            rows={3}
+                            value={seoDescription}
+                            onChange={(e) => updateActiveSeoDraft({ description: e.target.value })}
+                            placeholder="Short hook + #Shorts #Viral #Topic..."
+                            className="text-xs min-h-[72px]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[var(--text-secondary)] mb-1">
+                            Viral Tags (comma-separated)
+                          </label>
+                          <Input
+                            value={seoTags}
+                            onChange={(e) => updateActiveSeoDraft({ tags: e.target.value })}
+                            placeholder="gta 6, gaming shorts, viral moments"
+                            className="h-9 text-xs"
+                          />
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={savingSeo}
+                          onClick={saveClipSeo}
+                          className="w-full rounded-xl h-8 text-xs"
+                        >
+                          <Save className="w-3.5 h-3.5" /> {savingSeo ? "Saving..." : "Save Title, Description & Tags"}
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {ytAccount?.status === "connected" ? (
-                  <div className="space-y-2">
+                  <div className="space-y-2.5">
                     <div className="flex items-center gap-2">
                       <div className="w-[116px] shrink-0">
                         <Select
@@ -885,66 +1148,94 @@ function ClippingStudioInner() {
                       <Button
                         size="lg"
                         variant="secondary"
-                        disabled={ytPosting || isYoutubeProject}
+                        disabled={isYoutubeProject}
                         className="flex-1 rounded-2xl h-11 text-sm font-semibold"
-                        onClick={async () => {
+                        onClick={() => {
                           const targetIds =
                             selectedForBatch.length > 0
                               ? selectedForBatch
                               : currentClip
                               ? [currentClip.id]
                               : [];
-                          if (targetIds.length === 0) return;
-                          setYtPosting(true);
-                          setYtPostedUrl(null);
-                          try {
-                            let lastUrl = "";
-                            for (const cid of targetIds) {
-                              const clipObj = clips.find((c: any) => c.id === cid);
-                              const res = await apiRequest<{ url: string }>("/api/social/youtube/publish", {
-                                method: "POST",
-                                body: JSON.stringify({
-                                  clip_id: cid,
-                                  title: clipObj?.title,
-                                  privacy_status: ytPrivacy,
-                                }),
-                              });
-                              lastUrl = res.url;
-                            }
-                            if (lastUrl) setYtPostedUrl(lastUrl);
-                            toast(
-                              `Posted ${targetIds.length} Short${targetIds.length > 1 ? "s" : ""} to ${
-                                ytAccount.account_name || "YouTube"
-                              }!`,
-                              "success"
-                            );
-                          } catch (err: any) {
-                            toast(err.message, "error");
-                          } finally {
-                            setYtPosting(false);
-                          }
+                          enqueueShortsUpload(targetIds);
                         }}
                       >
-                        {ytPosting ? (
-                          <>
-                            <Loader2 className="w-4 h-4 animate-spin" /> Posting to YouTube...
-                          </>
-                        ) : (
-                          <>
-                            <Upload className="w-4 h-4" /> Post to YouTube ({ytAccount.account_name || "Connected"})
-                          </>
-                        )}
+                        <Upload className="w-4 h-4" />
+                        {selectedForBatch.length > 1
+                          ? `Queue ${selectedForBatch.length} Shorts to YouTube`
+                          : `Post to YouTube (${ytAccount.account_name || "Connected"})`}
                       </Button>
                     </div>
-                    {ytPostedUrl && (
-                      <a
-                        href={ytPostedUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-full inline-flex items-center justify-center gap-1.5 text-xs text-white/90 hover:text-white underline underline-offset-4"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" /> View Uploaded Short on YouTube
-                      </a>
+
+                    {/* Shorts Upload Queue */}
+                    {uploadQueue.length > 0 && (
+                      <div className="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
+                        <div className="flex items-center justify-between text-[11px]">
+                          <span className="font-semibold text-white flex items-center gap-1.5">
+                            <ListOrdered className="w-3.5 h-3.5" /> Shorts Upload Queue ({uploadQueue.length})
+                          </span>
+                          {uploadQueue.some((i) => i.status === "done" || i.status === "error") && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const kept = uploadQueueRef.current.filter(
+                                  (i) => i.status === "queued" || i.status === "uploading"
+                                );
+                                uploadQueueRef.current = kept;
+                                setUploadQueue(kept);
+                              }}
+                              className="text-[var(--text-muted)] hover:text-white cursor-pointer"
+                            >
+                              Clear Finished
+                            </button>
+                          )}
+                        </div>
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                          {uploadQueue.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-black/30 text-[11px]"
+                            >
+                              <span className="truncate font-medium text-white flex-1">{item.title}</span>
+                              {item.status === "queued" && (
+                                <span className="text-[var(--text-muted)] shrink-0">Queued</span>
+                              )}
+                              {item.status === "uploading" && (
+                                <span className="text-white inline-flex items-center gap-1 shrink-0">
+                                  <Loader2 className="w-3 h-3 animate-spin" /> Uploading...
+                                </span>
+                              )}
+                              {item.status === "done" && item.url && (
+                                <a
+                                  href={item.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-emerald-400 hover:underline inline-flex items-center gap-1 shrink-0"
+                                >
+                                  <ExternalLink className="w-3 h-3" /> Watch
+                                </a>
+                              )}
+                              {item.status === "error" && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const next = uploadQueueRef.current.map((it) =>
+                                      it.id === item.id ? { ...it, status: "queued" as const, error: undefined } : it
+                                    );
+                                    uploadQueueRef.current = next;
+                                    setUploadQueue(next);
+                                    void processUploadQueue();
+                                  }}
+                                  className="text-red-400 hover:underline shrink-0 cursor-pointer"
+                                  title={item.error}
+                                >
+                                  Retry
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
                     )}
                   </div>
                 ) : (

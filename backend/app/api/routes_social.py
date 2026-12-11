@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user, verify_project_access
 from app.core.config import get_settings
 from app.db.database import get_db
-from app.db.models import Clip, ConnectedAccount, ExportRecord, Profile
+from app.db.models import Clip, ClipEdit, ConnectedAccount, ExportRecord, Profile
 from app.db.storage import storage_service
 from app.schemas.api import SocialConnectRequest
 
@@ -35,7 +35,8 @@ class YouTubePublishRequest(BaseModel):
     export_id: str | None = None
     clip_id: str | None = None
     title: str | None = None
-    description: str = "Created with ClipAura"
+    description: str | None = None
+    tags: list[str] = []
     privacy_status: str = "unlisted"
 
 
@@ -256,6 +257,8 @@ def publish_to_youtube(
 ):
     file_rel: str | None = None
     default_title: str = "ClipAura Short"
+    default_description: str = "Created with ClipAura"
+    default_tags: list[str] = []
     aspect_ratio: str = "9:16"
 
     if req.export_id:
@@ -281,6 +284,10 @@ def publish_to_youtube(
             )
         file_rel = clip.preview_path
         default_title = clip.title or default_title
+        default_description = clip.description or default_description
+        edit_rec = db.query(ClipEdit).filter(ClipEdit.clip_id == clip.id).first()
+        if edit_rec:
+            default_tags = list((edit_rec.edl or {}).get("tags", []))
         aspect_ratio = clip.aspect_ratio or aspect_ratio
     else:
         raise HTTPException(status_code=400, detail="Provide export_id or clip_id.")
@@ -304,9 +311,10 @@ def publish_to_youtube(
     access_token = _get_valid_youtube_token(db, rec)
     privacy = req.privacy_status if req.privacy_status in ("public", "unlisted", "private") else "unlisted"
     title = (req.title or default_title)[:100]
-    description = (req.description or "Created with ClipAura")[:5000]
+    description = (req.description if req.description is not None else default_description)[:5000]
     if "#Shorts" not in description and aspect_ratio == "9:16":
         description = f"{description}\n\n#Shorts".strip()
+    tags_list = [str(t).strip().lstrip("#") for t in (req.tags or default_tags) if str(t).strip()][:15]
 
     file_size = video_path.stat().st_size
     init_resp = httpx.post(
@@ -322,6 +330,7 @@ def publish_to_youtube(
             "snippet": {
                 "title": title,
                 "description": description,
+                "tags": tags_list,
                 "categoryId": "22",
             },
             "status": {

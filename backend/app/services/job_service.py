@@ -302,6 +302,7 @@ def execute_analysis_job(job_id: str) -> None:
             category=params.get("category", "all"),
             max_clips=int(params.get("max_clips", 6)),
             language=params.get("language", "en"),
+            video_title=project.title or "",
         )
 
         # Step 7-9: Per-clip face tracking + 1080x1920 FFmpeg clip generation & validation
@@ -390,6 +391,7 @@ def execute_analysis_job(job_id: str) -> None:
                     "aspectRatio": aspect_ratio,
                     "startTime": m["start_time"],
                     "endTime": m["end_time"],
+                    "tags": m.get("tags", []),
                     "tracks": {
                         "video": [{"id": "v1", "label": m["title"], "sourceStart": m["start_time"], "sourceEnd": m["end_time"], "speed": 1.0}],
                         "audio": [{"id": "a1", "label": "Main Audio", "volume": 1.0}],

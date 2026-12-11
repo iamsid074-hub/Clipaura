@@ -79,6 +79,7 @@ class AIService:
         category: str = "all",
         max_clips: int = 6,
         language: str = "en",
+        video_title: str = "",
     ) -> List[Dict[str, Any]]:
         client = self._require_gemini()
         from google.genai import types
@@ -97,15 +98,19 @@ class AIService:
         transcript_block = "\n".join(transcript_lines[:450])
 
         ask_count = min(24, max_clips + 4)
-        prompt = f"""You are an expert short-form video editor and content strategist.
-Analyze the following timestamped video transcript (total video duration: {duration_seconds:.2f}s).
+        video_context = f"Source Video Title/Topic: {video_title}\n" if video_title else ""
+        prompt = f"""You are an expert short-form video editor and viral YouTube Shorts / Reels strategist.
+{video_context}Analyze the following timestamped video transcript (total video duration: {duration_seconds:.2f}s).
 Identify EXACTLY {ask_count} distinct, non-overlapping, top-tier standalone clip moments ranked from highest viral potential to lowest.
 
 Constraints:
 - You MUST return {ask_count} distinct moments spread across the video (or as many non-overlapping segments as fit in {duration_seconds:.2f}s).
 - Target clip duration: {target_len} (must lie strictly within 0 to {duration_seconds:.2f} seconds).
 - Preferred category filter: {category if category != 'all' else 'any of: ' + ', '.join(MOMENT_CATEGORIES)}.
-- Output language for titles/descriptions: {language}.
+- Output language for titles/descriptions/tags: {language}.
+- TITLE RULES: Study the Source Video Title/Topic AND what actually happens in the clip transcript. Write a punchy, curiosity-driven viral title (max 65 chars) directly tied to the clip's moment and the video's topic. Never write generic or unrelated titles.
+- DESCRIPTION & HASHTAGS RULES: Write a 1-2 line viral hook description followed by 6-8 relevant viral #hashtags (always include #Shorts plus topic/game/niche hashtags).
+- TAGS RULES: Provide 8-12 high-search-volume YouTube SEO tags (lowercase keywords/phrases, no # symbol) matching the clip and video topic.
 - Prioritize the strongest opening hooks, sharpest punchlines, and most complete standalone stories.
 - Score honestly from 0-100 based on real content quality; do not exaggerate scores.
 
@@ -123,8 +128,9 @@ Return ONLY valid JSON:
 {{
   "moments": [
     {{
-      "title": "Concise compelling title",
-      "description": "1-2 sentence summary",
+      "title": "Punchy viral title tied to clip + video topic (<=65 chars)",
+      "description": "1-2 line viral hook description\\n\\n#Shorts #Viral #TopicTag",
+      "tags": ["topic keyword", "youtube shorts", "viral clip"],
       "category": "One of the moment categories",
       "start_time": 12.5,
       "end_time": 48.0,
@@ -163,15 +169,20 @@ TRANSCRIPT:
             if e_t <= s_t + 2.0:
                 continue
             score = max(0, min(100, int(m.get("overall_score", 75))))
+            tags_list = [str(t).strip().lstrip("#") for t in (m.get("tags") or []) if str(t).strip()][:15]
+            score_bd = dict(m.get("score_breakdown") or {})
+            if tags_list:
+                score_bd["tags"] = tags_list
             validated.append({
                 "title": str(m.get("title", "Highlight Clip"))[:200],
                 "description": str(m.get("description", "")),
+                "tags": tags_list,
                 "category": str(m.get("category", "Podcast highlights")),
                 "start_time": round(s_t, 2),
                 "end_time": round(e_t, 2),
                 "duration": round(e_t - s_t, 2),
                 "overall_score": score,
-                "score_breakdown": m.get("score_breakdown", {}),
+                "score_breakdown": score_bd,
                 "reason": str(m.get("reason", "")),
                 "suggested_platform": str(m.get("suggested_platform", "YouTube Shorts")),
                 "hook_suggestion": str(m.get("hook_suggestion", "")),
@@ -356,8 +367,9 @@ Return ONLY valid JSON:
   "total_duration_seconds": 575,
   "moments": [
     {{
-      "title": "Concise compelling title",
-      "description": "1-2 sentence summary",
+      "title": "Punchy viral title tied to clip + video topic (<=65 chars)",
+      "description": "1-2 line viral hook description\\n\\n#Shorts #Viral #TopicTag",
+      "tags": ["topic keyword", "youtube shorts", "viral clip"],
       "category": "One of the moment categories",
       "start_time": 12.5,
       "end_time": 48.0,
@@ -465,6 +477,36 @@ Return ONLY valid JSON with:
             {**s, "translated_text": by_idx.get(s["segment_index"], s.get("translated_text"))}
             for s in segments
         ]
+
+    def generate_clip_seo(
+        self,
+        clip_title: str,
+        transcript_excerpt: str,
+        video_title: str = "",
+        language: str = "en",
+    ) -> Dict[str, Any]:
+        client = self._require_gemini()
+        prompt = f"""You are a viral YouTube Shorts & Instagram Reels growth strategist.
+Source Video Title/Topic: {video_title or 'Video'}
+Current Clip Title: {clip_title}
+Clip Transcript:
+{transcript_excerpt[:4000]}
+
+Generate a high-CTR viral title, engaging description with viral #hashtags, and high-search-volume SEO tags strictly matching what happens in this clip and the source video's topic.
+Language: {language}.
+Return ONLY valid JSON:
+{{
+  "title": "Punchy viral title (<=65 chars) related to the clip & video topic",
+  "description": "1-2 line viral hook description\\n\\n#Shorts #Viral #TopicTag1 #TopicTag2 #TopicTag3 #TopicTag4",
+  "tags": ["tag1", "tag2", "tag3", "tag4", "tag5", "tag6", "tag7", "tag8", "tag9", "tag10"]
+}}"""
+        data = self._generate_json_with_fallback(client, prompt)
+        tags = [str(t).strip().lstrip("#") for t in (data.get("tags") or []) if str(t).strip()][:15]
+        return {
+            "title": str(data.get("title") or clip_title)[:200],
+            "description": str(data.get("description") or ""),
+            "tags": tags,
+        }
 
 
 ai_service = AIService()

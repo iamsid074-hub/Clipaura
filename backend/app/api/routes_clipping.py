@@ -29,13 +29,14 @@ def _serialize_job(j: ProcessingJob) -> dict:
     }
 
 
-def _serialize_clip(c: Clip, focus_x: float = 0.5) -> dict:
+def _serialize_clip(c: Clip, focus_x: float = 0.5, tags: list | None = None) -> dict:
     return {
         "id": c.id,
         "project_id": c.project_id,
         "moment_id": c.moment_id,
         "title": c.title,
-        "description": c.description,
+        "description": c.description or "",
+        "tags": tags or [],
         "start_time": c.start_time,
         "end_time": c.end_time,
         "duration": c.duration,
@@ -127,6 +128,8 @@ def get_clipping_results(
     clips = db.query(Clip).filter(Clip.project_id == project.id).order_by(Clip.created_at.desc()).all()
     edits = db.query(ClipEdit).filter(ClipEdit.project_id == project.id).all()
     focus_by_clip = {e.clip_id: float((e.reframe_config or {}).get("focusX", 0.5)) for e in edits if e.clip_id}
+    tags_by_clip = {e.clip_id: list((e.edl or {}).get("tags", [])) for e in edits if e.clip_id}
+    moment_tags = {m.id: list((m.score_breakdown or {}).get("tags", [])) for m in moments}
     sv = db.query(SourceVideo).filter(SourceVideo.project_id == project.id).order_by(SourceVideo.created_at.desc()).first()
     return {
         "project": {
@@ -162,7 +165,14 @@ def get_clipping_results(
             }
             for m in moments
         ],
-        "clips": [_serialize_clip(c, focus_by_clip.get(c.id, 0.5)) for c in clips],
+        "clips": [
+            _serialize_clip(
+                c,
+                focus_by_clip.get(c.id, 0.5),
+                tags_by_clip.get(c.id) or moment_tags.get(c.moment_id, []),
+            )
+            for c in clips
+        ],
     }
 
 
@@ -285,13 +295,74 @@ def update_clip_title(
     if not clip:
         raise HTTPException(status_code=404, detail="Clip not found.")
     verify_project_access(db, clip.project_id, user.id)
-    new_title = str(payload.get("title", "")).strip()
-    if not new_title:
-        raise HTTPException(status_code=400, detail="Title cannot be empty.")
-    clip.title = new_title[:200]
+    if "title" in payload:
+        new_title = str(payload.get("title", "")).strip()
+        if not new_title:
+            raise HTTPException(status_code=400, detail="Title cannot be empty.")
+        clip.title = new_title[:200]
+    if "description" in payload:
+        clip.description = str(payload.get("description") or "").strip()[:5000]
+    edit_rec = db.query(ClipEdit).filter(ClipEdit.clip_id == clip.id).first()
+    if "tags" in payload:
+        raw_tags = payload.get("tags") or []
+        if isinstance(raw_tags, str):
+            raw_tags = [t.strip() for t in raw_tags.split(",")]
+        clean_tags = [str(t).strip().lstrip("#") for t in raw_tags if str(t).strip()][:15]
+        if edit_rec:
+            edl = dict(edit_rec.edl or {})
+            edl["tags"] = clean_tags
+            edit_rec.edl = edl
     db.commit()
     db.refresh(clip)
-    return {"clip": _serialize_clip(clip)}
+    saved_tags = list((edit_rec.edl or {}).get("tags", [])) if edit_rec else []
+    return {"clip": _serialize_clip(clip, tags=saved_tags)}
+
+
+@router.post("/clips/{clip_id}/generate-seo")
+def generate_clip_seo_endpoint(
+    clip_id: str,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    from app.db.models import TranscriptSegment
+    from app.services.ai_service import ai_service
+
+    clip = db.query(Clip).filter(Clip.id == clip_id).first()
+    if not clip:
+        raise HTTPException(status_code=404, detail="Clip not found.")
+    project = verify_project_access(db, clip.project_id, user.id)
+    tr = db.query(Transcript).filter(Transcript.project_id == project.id).order_by(Transcript.created_at.desc()).first()
+    excerpt = clip.description or clip.title
+    if tr:
+        segs = (
+            db.query(TranscriptSegment)
+            .filter(
+                TranscriptSegment.transcript_id == tr.id,
+                TranscriptSegment.end_time >= clip.start_time,
+                TranscriptSegment.start_time <= clip.end_time,
+            )
+            .order_by(TranscriptSegment.segment_index.asc())
+            .all()
+        )
+        if segs:
+            excerpt = " ".join(s.text for s in segs)
+
+    seo = ai_service.generate_clip_seo(
+        clip_title=clip.title,
+        transcript_excerpt=excerpt,
+        video_title=project.title or "",
+        language=tr.language if tr else "en",
+    )
+    clip.title = seo["title"]
+    clip.description = seo["description"]
+    edit_rec = db.query(ClipEdit).filter(ClipEdit.clip_id == clip.id).first()
+    if edit_rec:
+        edl = dict(edit_rec.edl or {})
+        edl["tags"] = seo["tags"]
+        edit_rec.edl = edl
+    db.commit()
+    db.refresh(clip)
+    return {"clip": _serialize_clip(clip, tags=seo["tags"])}
 
 
 @router.delete("/clips/{clip_id}")
