@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     BACKEND_HOST: str = "0.0.0.0"
     BACKEND_PORT: int = 8000
-    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    CORS_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,https://clipauraa.vercel.app"
     JWT_SECRET: str = "clipforge-dev-secret-change-in-production-32bytes"
     MAX_UPLOAD_SIZE_MB: int = 2048
     LOCAL_STORAGE_DIR: str = "./storage"
