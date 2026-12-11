@@ -41,11 +41,26 @@ export default function SettingsPage() {
     enabled: Boolean(user),
   });
 
-  const { data: socialData } = useQuery({
+  const { data: socialData, refetch: refetchSocial } = useQuery({
     queryKey: ["social-accounts"],
     queryFn: () => apiRequest<{ accounts: any[] }>("/api/social/accounts"),
     enabled: Boolean(user),
   });
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const yt = params.get("youtube");
+    if (yt === "connected") {
+      toast("YouTube channel connected!", "success");
+      refetchSocial();
+      window.history.replaceState({}, "", "/settings");
+    } else if (yt === "error") {
+      const reason = params.get("reason") || "Authorization cancelled";
+      toast(`YouTube connection failed: ${reason}`, "error");
+      window.history.replaceState({}, "", "/settings");
+    }
+  }, [refetchSocial]);
 
   const saveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -70,11 +85,26 @@ export default function SettingsPage() {
 
   const connectSocial = async (platform: string) => {
     try {
-      await apiRequest("/api/social/connect", {
+      const res = await apiRequest<{ ok: boolean; auth_url?: string }>("/api/social/connect", {
         method: "POST",
         body: JSON.stringify({ platform }),
       });
+      if (res.auth_url) {
+        window.location.assign(res.auth_url);
+        return;
+      }
       toast(`Connected ${platform}`, "success");
+      refetchSocial();
+    } catch (err: any) {
+      toast(err.message, "error");
+    }
+  };
+
+  const disconnectSocial = async (platform: string) => {
+    try {
+      await apiRequest(`/api/social/accounts/${platform}`, { method: "DELETE" });
+      toast(`Disconnected ${platform}`, "info");
+      refetchSocial();
     } catch (err: any) {
       toast(err.message, "error");
     }
@@ -166,15 +196,26 @@ export default function SettingsPage() {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <p className="font-semibold capitalize">{acc.platform}</p>
+                        <p className="font-semibold capitalize">
+                          {acc.platform}
+                          {acc.status === "connected" && acc.account_name ? ` — ${acc.account_name}` : ""}
+                        </p>
                         <p className="text-[11px] text-[var(--text-muted)]">
                           Preset: {acc.preset.aspect_ratio} • {acc.preset.resolution} •{" "}
-                          {acc.oauth_configured ? "OAuth Ready" : "Export Preset Ready"}
+                          {acc.status === "connected"
+                            ? "Connected"
+                            : acc.oauth_configured
+                            ? "OAuth Ready"
+                            : "Export Preset Ready"}
                         </p>
                       </div>
-                      {acc.oauth_configured ? (
+                      {acc.status === "connected" ? (
+                        <Button size="sm" variant="secondary" onClick={() => disconnectSocial(acc.platform)}>
+                          Disconnect
+                        </Button>
+                      ) : acc.oauth_configured ? (
                         <Button size="sm" variant="secondary" onClick={() => connectSocial(acc.platform)}>
-                          <Globe className="w-3 h-3" /> {acc.status === "connected" ? "Connected" : "Connect"}
+                          <Globe className="w-3 h-3" /> Connect
                         </Button>
                       ) : (
                         <Button

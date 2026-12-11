@@ -42,6 +42,40 @@ export function ExportModal({
   const [error, setError] = React.useState<string | null>(null);
   const [attachingFile, setAttachingFile] = React.useState(false);
   const attachInputRef = React.useRef<HTMLInputElement>(null);
+  const [ytConnected, setYtConnected] = React.useState(false);
+  const [ytPrivacy, setYtPrivacy] = React.useState("unlisted");
+  const [publishingId, setPublishingId] = React.useState<string | null>(null);
+  const [publishedUrls, setPublishedUrls] = React.useState<Record<string, string>>({});
+
+  React.useEffect(() => {
+    if (!open) return;
+    apiRequest<{ accounts: any[] }>("/api/social/accounts")
+      .then((res) => {
+        const yt = (res.accounts || []).find((a) => a.platform === "youtube");
+        setYtConnected(yt?.status === "connected");
+      })
+      .catch(() => {});
+  }, [open]);
+
+  const publishToYouTube = async (ex: any) => {
+    setPublishingId(ex.id);
+    try {
+      const res = await apiRequest<{ url: string; channel_name?: string }>("/api/social/youtube/publish", {
+        method: "POST",
+        body: JSON.stringify({
+          export_id: ex.id,
+          title: ex.title,
+          privacy_status: ytPrivacy,
+        }),
+      });
+      setPublishedUrls((prev) => ({ ...prev, [ex.id]: res.url }));
+      toast(`Posted to YouTube (${res.channel_name || "Connected Channel"})!`, "success");
+    } catch (err: any) {
+      toast(err.message, "error");
+    } finally {
+      setPublishingId(null);
+    }
+  };
 
   const attachSourceVideo = async (file: File) => {
     setAttachingFile(true);
@@ -344,6 +378,41 @@ export function ExportModal({
                       >
                         <Share2 className="w-3.5 h-3.5" /> Share Link
                       </Button>
+                      {ytConnected && !publishedUrls[ex.id] && (
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={ytPrivacy}
+                            onChange={(e) => setYtPrivacy(e.target.value)}
+                            className="h-8 px-2 rounded-lg bg-[var(--bg-secondary)] border border-[var(--border-subtle)] text-[11px] text-white"
+                          >
+                            <option value="unlisted">Unlisted</option>
+                            <option value="public">Public</option>
+                            <option value="private">Private</option>
+                          </select>
+                          <Button
+                            size="sm"
+                            disabled={publishingId === ex.id}
+                            onClick={() => publishToYouTube(ex)}
+                          >
+                            {publishingId === ex.id ? (
+                              <>
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Posting...
+                              </>
+                            ) : (
+                              <>
+                                <Upload className="w-3.5 h-3.5" /> Post to YouTube
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      )}
+                      {publishedUrls[ex.id] && (
+                        <a href={publishedUrls[ex.id]} target="_blank" rel="noreferrer">
+                          <Button size="sm">
+                            <ExternalLink className="w-3.5 h-3.5" /> View on YouTube
+                          </Button>
+                        </a>
+                      )}
                     </div>
                   </div>
                 );

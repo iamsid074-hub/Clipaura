@@ -1,10 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException
+import time
+from urllib.parse import urlencode
+
+import httpx
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.core.config import get_settings
 from app.db.database import get_db
-from app.db.models import ConnectedAccount, Profile
+from app.db.models import ConnectedAccount, ExportRecord, Profile
+from app.db.storage import storage_service
 from app.schemas.api import SocialConnectRequest
 
 router = APIRouter(prefix="/api/social", tags=["Social Media"])
@@ -16,6 +24,94 @@ PLATFORM_PRESETS = {
     "facebook": {"label": "Facebook Reels", "aspect_ratio": "9:16", "max_duration": 90, "resolution": "1080p", "fps": 30},
     "linkedin": {"label": "LinkedIn Video", "aspect_ratio": "1:1", "max_duration": 600, "resolution": "1080p", "fps": 30},
 }
+
+YOUTUBE_SCOPES = [
+    "https://www.googleapis.com/auth/youtube.upload",
+    "https://www.googleapis.com/auth/youtube.readonly",
+]
+
+
+class YouTubePublishRequest(BaseModel):
+    export_id: str
+    title: str | None = None
+    description: str = "Created with ClipAura"
+    privacy_status: str = "unlisted"
+
+
+def _youtube_redirect_uri(request: Request) -> str:
+    base = str(request.base_url).rstrip("/")
+    # Keep 127.0.0.1 / localhost consistent with Google Cloud Console redirect URI
+    if "localhost:8000" in base:
+        base = base.replace("localhost:8000", "127.0.0.1:8000")
+    return f"{base}/api/social/youtube/callback"
+
+
+def _build_youtube_auth_url(request: Request, user_id: str, frontend_redirect: str) -> str:
+    settings = get_settings()
+    if not (settings.YOUTUBE_CLIENT_ID and settings.YOUTUBE_CLIENT_SECRET):
+        raise HTTPException(
+            status_code=503,
+            detail="YouTube OAuth client credentials are not configured in backend/.env.",
+        )
+    state_token = jwt.encode(
+        {
+            "sub": user_id,
+            "redirect": frontend_redirect,
+            "exp": int(time.time()) + 600,
+        },
+        settings.JWT_SECRET,
+        algorithm="HS256",
+    )
+    params = {
+        "client_id": settings.YOUTUBE_CLIENT_ID,
+        "redirect_uri": _youtube_redirect_uri(request),
+        "response_type": "code",
+        "scope": " ".join(YOUTUBE_SCOPES),
+        "access_type": "offline",
+        "prompt": "consent",
+        "include_granted_scopes": "true",
+        "state": state_token,
+    }
+    return f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
+
+
+def _get_valid_youtube_token(db: Session, rec: ConnectedAccount) -> str:
+    settings = get_settings()
+    meta = dict(rec.extra_data or {})
+    access_token = meta.get("access_token")
+    refresh_token = meta.get("refresh_token")
+    expires_at = float(meta.get("expires_at") or 0)
+
+    if access_token and time.time() < expires_at - 60:
+        return access_token
+
+    if not refresh_token:
+        raise HTTPException(
+            status_code=401,
+            detail="YouTube session expired. Please reconnect YouTube in Settings.",
+        )
+
+    resp = httpx.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "client_id": settings.YOUTUBE_CLIENT_ID,
+            "client_secret": settings.YOUTUBE_CLIENT_SECRET,
+            "refresh_token": refresh_token,
+            "grant_type": "refresh_token",
+        },
+        timeout=20.0,
+    )
+    if resp.status_code >= 400:
+        raise HTTPException(
+            status_code=401,
+            detail=f"Failed to refresh YouTube token: {resp.text}",
+        )
+    token_data = resp.json()
+    meta["access_token"] = token_data["access_token"]
+    meta["expires_at"] = time.time() + float(token_data.get("expires_in", 3600))
+    rec.extra_data = meta
+    db.commit()
+    return meta["access_token"]
 
 
 @router.get("/accounts")
@@ -41,7 +137,12 @@ def list_social_accounts(user: Profile = Depends(get_current_user), db: Session 
 
 
 @router.post("/connect")
-def connect_social_account(req: SocialConnectRequest, user: Profile = Depends(get_current_user), db: Session = Depends(get_db)):
+def connect_social_account(
+    req: SocialConnectRequest,
+    request: Request,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     platform = req.platform.lower()
     if platform not in PLATFORM_PRESETS:
         raise HTTPException(status_code=400, detail="Unsupported social platform.")
@@ -51,7 +152,203 @@ def connect_social_account(req: SocialConnectRequest, user: Profile = Depends(ge
             status_code=503,
             detail=f"{platform.capitalize()} OAuth client credentials are not configured in backend/.env. Direct publishing requires official OAuth approval; use platform export presets to download and post.",
         )
+
+    if platform == "youtube":
+        origin = request.headers.get("origin") or "http://localhost:3000"
+        frontend_redirect = f"{origin.rstrip('/')}/settings"
+        auth_url = _build_youtube_auth_url(request, user.id, frontend_redirect)
+        return {"ok": True, "platform": "youtube", "auth_url": auth_url}
+
     return {"ok": True, "platform": platform, "message": "OAuth configured."}
+
+
+@router.get("/youtube/callback")
+def youtube_oauth_callback(
+    request: Request,
+    code: str | None = Query(default=None),
+    state: str | None = Query(default=None),
+    error: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    settings = get_settings()
+    frontend_redirect = "http://localhost:3000/settings"
+    user_id = None
+
+    if state:
+        try:
+            decoded = jwt.decode(state, settings.JWT_SECRET, algorithms=["HS256"])
+            user_id = decoded.get("sub")
+            frontend_redirect = decoded.get("redirect") or frontend_redirect
+        except Exception:
+            return RedirectResponse(f"{frontend_redirect}?youtube=error&reason=invalid_state")
+
+    if error or not code or not user_id:
+        reason = error or "missing_code"
+        return RedirectResponse(f"{frontend_redirect}?youtube=error&reason={reason}")
+
+    token_resp = httpx.post(
+        "https://oauth2.googleapis.com/token",
+        data={
+            "code": code,
+            "client_id": settings.YOUTUBE_CLIENT_ID,
+            "client_secret": settings.YOUTUBE_CLIENT_SECRET,
+            "redirect_uri": _youtube_redirect_uri(request),
+            "grant_type": "authorization_code",
+        },
+        timeout=20.0,
+    )
+    if token_resp.status_code >= 400:
+        return RedirectResponse(f"{frontend_redirect}?youtube=error&reason=token_exchange_failed")
+
+    token_data = token_resp.json()
+    access_token = token_data.get("access_token", "")
+    refresh_token = token_data.get("refresh_token", "")
+    expires_at = time.time() + float(token_data.get("expires_in", 3600))
+
+    channel_name = "YouTube Channel"
+    channel_handle = None
+    try:
+        ch_resp = httpx.get(
+            "https://www.googleapis.com/youtube/v3/channels",
+            params={"part": "snippet", "mine": "true"},
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=15.0,
+        )
+        if ch_resp.status_code == 200:
+            items = ch_resp.json().get("items") or []
+            if items:
+                snippet = items[0].get("snippet") or {}
+                channel_name = snippet.get("title") or channel_name
+                channel_handle = snippet.get("customUrl")
+    except Exception:
+        pass
+
+    rec = (
+        db.query(ConnectedAccount)
+        .filter(ConnectedAccount.user_id == user_id, ConnectedAccount.platform == "youtube")
+        .first()
+    )
+    if not rec:
+        rec = ConnectedAccount(user_id=user_id, platform="youtube")
+        db.add(rec)
+
+    prev_meta = dict(rec.extra_data or {})
+    rec.status = "connected"
+    rec.account_name = channel_name
+    rec.account_handle = channel_handle
+    rec.scopes = YOUTUBE_SCOPES
+    rec.extra_data = {
+        "access_token": access_token,
+        "refresh_token": refresh_token or prev_meta.get("refresh_token", ""),
+        "expires_at": expires_at,
+    }
+    db.commit()
+
+    return RedirectResponse(f"{frontend_redirect}?youtube=connected")
+
+
+@router.post("/youtube/publish")
+def publish_to_youtube(
+    req: YouTubePublishRequest,
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    export = (
+        db.query(ExportRecord)
+        .filter(ExportRecord.id == req.export_id, ExportRecord.user_id == user.id)
+        .first()
+    )
+    if not export:
+        raise HTTPException(status_code=404, detail="Exported video not found.")
+
+    rec = (
+        db.query(ConnectedAccount)
+        .filter(
+            ConnectedAccount.user_id == user.id,
+            ConnectedAccount.platform == "youtube",
+            ConnectedAccount.status == "connected",
+        )
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=400, detail="YouTube is not connected. Connect it in Settings first.")
+
+    video_path = storage_service.resolve_local_path(export.file_path)
+    if not video_path.exists():
+        raise HTTPException(status_code=404, detail="Exported MP4 file missing on server.")
+
+    access_token = _get_valid_youtube_token(db, rec)
+    privacy = req.privacy_status if req.privacy_status in ("public", "unlisted", "private") else "unlisted"
+    title = (req.title or export.title or "ClipAura Short")[:100]
+    description = (req.description or "Created with ClipAura")[:5000]
+    if "#Shorts" not in description and export.aspect_ratio == "9:16":
+        description = f"{description}\n\n#Shorts".strip()
+
+    file_size = video_path.stat().st_size
+    init_resp = httpx.post(
+        "https://www.googleapis.com/upload/youtube/v3/videos",
+        params={"uploadType": "resumable", "part": "snippet,status"},
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": str(file_size),
+            "X-Upload-Content-Type": "video/mp4",
+        },
+        json={
+            "snippet": {
+                "title": title,
+                "description": description,
+                "categoryId": "22",
+            },
+            "status": {
+                "privacyStatus": privacy,
+                "selfDeclaredMadeForKids": False,
+            },
+        },
+        timeout=30.0,
+    )
+    if init_resp.status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"YouTube upload initialization failed: {init_resp.text}",
+        )
+
+    upload_url = init_resp.headers.get("Location")
+    if not upload_url:
+        raise HTTPException(status_code=502, detail="YouTube did not return an upload URL.")
+
+    with video_path.open("rb") as f:
+        upload_resp = httpx.put(
+            upload_url,
+            content=f.read(),
+            headers={
+                "Content-Type": "video/mp4",
+                "Content-Length": str(file_size),
+            },
+            timeout=300.0,
+        )
+    if upload_resp.status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"YouTube video upload failed: {upload_resp.text}",
+        )
+
+    video_id = upload_resp.json().get("id")
+    if not video_id:
+        raise HTTPException(status_code=502, detail="YouTube upload succeeded without a video ID.")
+
+    yt_url = (
+        f"https://www.youtube.com/shorts/{video_id}"
+        if export.aspect_ratio == "9:16"
+        else f"https://www.youtube.com/watch?v={video_id}"
+    )
+    return {
+        "ok": True,
+        "video_id": video_id,
+        "url": yt_url,
+        "privacy_status": privacy,
+        "channel_name": rec.account_name,
+    }
 
 
 @router.delete("/accounts/{platform}")
@@ -59,5 +356,6 @@ def disconnect_social_account(platform: str, user: Profile = Depends(get_current
     rec = db.query(ConnectedAccount).filter(ConnectedAccount.user_id == user.id, ConnectedAccount.platform == platform).first()
     if rec:
         rec.status = "disconnected"
+        rec.extra_data = {}
         db.commit()
     return {"ok": True}
