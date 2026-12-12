@@ -735,11 +735,10 @@ function ClippingStudioInner() {
               <button
                 type="button"
                 onClick={() => setSubtitlesEnabled((v) => !v)}
-                className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${
-                  subtitlesEnabled
-                    ? "bg-white text-[#09090b] shadow-sm"
-                    : "bg-white/10 text-[var(--text-secondary)] hover:text-white"
-                }`}
+                className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-all cursor-pointer ${subtitlesEnabled
+                  ? "bg-white text-[#09090b] shadow-sm"
+                  : "bg-white/10 text-[var(--text-secondary)] hover:text-white"
+                  }`}
               >
                 {subtitlesEnabled ? "ON" : "OFF"}
               </button>
@@ -864,11 +863,10 @@ function ClippingStudioInner() {
                 <button
                   type="button"
                   onClick={() => setSubUppercase((u) => !u)}
-                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                    subUppercase
-                      ? "bg-white text-[#09090b] border-white"
-                      : "border-white/15 text-[var(--text-secondary)] hover:text-white"
-                  }`}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${subUppercase
+                    ? "bg-white text-[#09090b] border-white"
+                    : "border-white/15 text-[var(--text-secondary)] hover:text-white"
+                    }`}
                 >
                   AA CAPS
                 </button>
@@ -887,8 +885,8 @@ function ClippingStudioInner() {
                   {subLanguage === "hi"
                     ? "ये क्लिप वायरल होने वाली है!"
                     : subUppercase
-                    ? "THIS MOMENT IS INSANE!"
-                    : "This moment is insane!"}
+                      ? "THIS MOMENT IS INSANE!"
+                      : "This moment is insane!"}
                 </span>
               </div>
 
@@ -1034,14 +1032,16 @@ function ClippingStudioInner() {
             </div>
           ) : currentClip?.preview_url || currentProject?.source_video ? (
             <video
-              key={currentClip?.preview_url || currentProject?.source_video?.storage_path}
+              key={`${currentClip?.preview_url || currentProject?.source_video?.storage_path}-${previewNonce}`}
               controls
               className="h-[calc(100vh-10rem)] max-h-[700px] min-h-[440px] w-auto max-w-full rounded-3xl border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.65)] object-contain"
-              src={
-                mediaUrl(
+              src={(() => {
+                const base = mediaUrl(
                   currentClip?.preview_url || `/api/media/${currentProject?.source_video?.storage_path}`
-                ) + (previewNonce ? `?v=${previewNonce}` : "")
-              }
+                );
+                if (!previewNonce) return base;
+                return `${base}${base.includes("?") ? "&" : "?"}v=${previewNonce}`;
+              })()}
             />
           ) : (
             <div className="h-[520px] aspect-[9/16] rounded-3xl border border-dashed border-white/12 bg-black/30 flex flex-col items-center justify-center text-xs text-[var(--text-muted)] p-6 text-center">
