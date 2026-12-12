@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_user_plan_and_usage, verify_project_access
 from app.db.database import get_db
-from app.db.models import Clip, ClipEdit, DetectedMoment, ProcessingJob, Profile, SourceVideo
+from app.db.models import Clip, ClipEdit, DetectedMoment, ProcessingJob, Profile, SourceVideo, Transcript, TranscriptSegment
 from app.db.storage import storage_service
 from app.schemas.api import AnalyzeVideoRequest, ManualClipRequest
 from app.services.ffmpeg_service import ffmpeg_service
