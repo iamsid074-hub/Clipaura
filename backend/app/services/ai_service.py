@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -64,7 +65,14 @@ class AIService:
                         contents=contents,
                         config=types.GenerateContentConfig(response_mime_type="application/json"),
                     )
-                    return json.loads(resp.text or "{}")
+                    raw = (resp.text or "{}").strip()
+                    if raw.startswith("```"):
+                        raw = re.sub(r"^```(?:json)?\s*", "", raw)
+                        raw = re.sub(r"\s*```$", "", raw)
+                    return json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    last_err = exc
+                    continue
                 except APIError as exc:
                     last_err = exc
                     if getattr(exc, "code", None) in (404, 429, 500, 503):
@@ -467,16 +475,21 @@ Return ONLY valid JSON with:
 
     def translate_segments(self, segments: List[Dict[str, Any]], target_language: str) -> List[Dict[str, Any]]:
         client = self._require_gemini()
-        from google.genai import types
-
-        payload = [{"segment_index": s["segment_index"], "text": s["text"]} for s in segments]
-        prompt = (
-            f"Translate each subtitle segment text into {target_language}. Preserve meaning and conciseness. "
-            "Return ONLY valid JSON: {\"translations\": [{\"segment_index\": 0, \"translated_text\": \"...\"}]}\n\n"
-            + json.dumps(payload, ensure_ascii=False)
-        )
-        data = self._generate_json_with_fallback(client, prompt)
-        by_idx = {item["segment_index"]: item["translated_text"] for item in data.get("translations", [])}
+        by_idx: Dict[int, str] = {}
+        batch_size = 50
+        for start in range(0, len(segments), batch_size):
+            batch = segments[start : start + batch_size]
+            payload = [{"segment_index": s["segment_index"], "text": s["text"]} for s in batch]
+            prompt = (
+                f"Translate each subtitle segment text into {target_language}. Preserve meaning and conciseness. "
+                "Escape all double quotes properly. "
+                "Return ONLY valid JSON: {\"translations\": [{\"segment_index\": 0, \"translated_text\": \"...\"}]}\n\n"
+                + json.dumps(payload, ensure_ascii=False)
+            )
+            data = self._generate_json_with_fallback(client, prompt)
+            for item in data.get("translations", []):
+                if "segment_index" in item and "translated_text" in item:
+                    by_idx[int(item["segment_index"])] = str(item["translated_text"])
         return [
             {**s, "translated_text": by_idx.get(s["segment_index"], s.get("translated_text"))}
             for s in segments
