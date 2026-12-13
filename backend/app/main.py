@@ -1,5 +1,5 @@
 from contextlib import asynccontextmanager
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api import (
@@ -63,8 +63,22 @@ app.add_middleware(
 
 @app.middleware("http")
 async def add_private_network_header(request, call_next):
+    origin = request.headers.get("origin", "")
+    pna = request.headers.get("access-control-request-private-network") == "true"
+    if request.method == "OPTIONS" and pna and origin in settings.cors_origin_list:
+        return Response(
+            status_code=200,
+            headers={
+                "Access-Control-Allow-Origin": origin,
+                "Access-Control-Allow-Credentials": "true",
+                "Access-Control-Allow-Methods": "DELETE, GET, HEAD, OPTIONS, PATCH, POST, PUT, QUERY",
+                "Access-Control-Allow-Headers": request.headers.get("access-control-request-headers", "*"),
+                "Access-Control-Allow-Private-Network": "true",
+                "Access-Control-Max-Age": "600",
+            },
+        )
     response = await call_next(request)
-    if request.headers.get("access-control-request-private-network") == "true":
+    if pna:
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
 
