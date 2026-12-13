@@ -3,7 +3,7 @@ from urllib.parse import urlencode
 
 import httpx
 import jwt
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -373,6 +373,122 @@ def publish_to_youtube(
     yt_url = (
         f"https://www.youtube.com/shorts/{video_id}"
         if aspect_ratio == "9:16"
+        else f"https://www.youtube.com/watch?v={video_id}"
+    )
+    return {
+        "ok": True,
+        "video_id": video_id,
+        "url": yt_url,
+        "privacy_status": privacy,
+        "channel_name": rec.account_name,
+    }
+
+
+@router.post("/youtube/generate-seo")
+def generate_upload_seo(
+    payload: dict,
+    user: Profile = Depends(get_current_user),
+):
+    from app.services.ai_service import ai_service
+
+    filename = str(payload.get("filename") or "").strip()
+    title = str(payload.get("title") or filename or "YouTube Short").strip()
+    topic = str(payload.get("topic") or title).strip()
+    seo = ai_service.generate_clip_seo(
+        clip_title=title,
+        transcript_excerpt=topic,
+        video_title=filename or title,
+        language="en",
+    )
+    return {"seo": seo}
+
+
+@router.post("/youtube/publish-file")
+async def publish_file_to_youtube(
+    file: UploadFile = File(...),
+    title: str = Form("ClipAura Short"),
+    description: str = Form("Created with ClipAura"),
+    tags: str = Form(""),
+    privacy_status: str = Form("unlisted"),
+    is_short: bool = Form(True),
+    user: Profile = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rec = (
+        db.query(ConnectedAccount)
+        .filter(
+            ConnectedAccount.user_id == user.id,
+            ConnectedAccount.platform == "youtube",
+            ConnectedAccount.status == "connected",
+        )
+        .first()
+    )
+    if not rec:
+        raise HTTPException(status_code=400, detail="YouTube is not connected. Connect it in Settings first.")
+
+    access_token = _get_valid_youtube_token(db, rec)
+    privacy = privacy_status if privacy_status in ("public", "unlisted", "private") else "unlisted"
+    clean_title = (title or "ClipAura Short").strip()[:100]
+    clean_desc = (description or "Created with ClipAura").strip()[:5000]
+    if is_short and "#Shorts" not in clean_desc:
+        clean_desc = f"{clean_desc}\n\n#Shorts".strip()
+    tags_list = [t.strip().lstrip("#") for t in tags.split(",") if t.strip()][:15]
+
+    raw_bytes = await file.read()
+    file_size = len(raw_bytes)
+    if file_size <= 0:
+        raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
+
+    content_type = file.content_type or "video/mp4"
+    init_resp = httpx.post(
+        "https://www.googleapis.com/upload/youtube/v3/videos",
+        params={"uploadType": "resumable", "part": "snippet,status"},
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Length": str(file_size),
+            "X-Upload-Content-Type": content_type,
+        },
+        json={
+            "snippet": {
+                "title": clean_title,
+                "description": clean_desc,
+                "tags": tags_list,
+                "categoryId": "22",
+            },
+            "status": {
+                "privacyStatus": privacy,
+                "selfDeclaredMadeForKids": False,
+            },
+        },
+        timeout=30.0,
+    )
+    if init_resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"YouTube upload initialization failed: {init_resp.text}")
+
+    upload_url = init_resp.headers.get("Location")
+    if not upload_url:
+        raise HTTPException(status_code=502, detail="YouTube did not return an upload URL.")
+
+    upload_resp = httpx.put(
+        upload_url,
+        content=raw_bytes,
+        headers={
+            "Content-Type": content_type,
+            "Content-Length": str(file_size),
+        },
+        timeout=300.0,
+    )
+    if upload_resp.status_code >= 400:
+        raise HTTPException(status_code=502, detail=f"YouTube video upload failed: {upload_resp.text}")
+
+    video_id = upload_resp.json().get("id")
+    if not video_id:
+        raise HTTPException(status_code=502, detail="YouTube upload succeeded without a video ID.")
+
+    yt_url = (
+        f"https://www.youtube.com/shorts/{video_id}"
+        if is_short
         else f"https://www.youtube.com/watch?v={video_id}"
     )
     return {
