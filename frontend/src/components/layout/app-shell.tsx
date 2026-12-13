@@ -41,7 +41,6 @@ const NAV_GROUPS = [
       { href: "/projects", label: "My Projects", icon: FolderKanban },
       { href: "/clipping", label: "AI Clipping", icon: Sparkles },
       { href: "/upload", label: "Upload", icon: Upload },
-      { href: "/upload", label: "Upload", icon: Upload },
     ],
   },
   {
