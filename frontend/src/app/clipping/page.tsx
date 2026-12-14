@@ -625,7 +625,6 @@ function ClippingStudioInner() {
             </CardContent>
           </Card>
 
-
           {/* Job Progress Panel — shown when running, failed, or cancelled */}
           {latestJob && latestJob.status !== "completed" && (
             <Card>
@@ -730,6 +729,14 @@ function ClippingStudioInner() {
             <video
               key={currentClip?.preview_url || currentProject?.source_video?.storage_path}
               controls
+              playsInline
+              preload="metadata"
+              onError={() =>
+                toast(
+                  "Video could not be loaded (unsupported browser codec or Render temporary storage reset — re-upload if needed).",
+                  "error"
+                )
+              }
               className="h-[calc(100vh-10rem)] max-h-[700px] min-h-[440px] w-auto max-w-full rounded-3xl border border-white/15 bg-black shadow-[0_24px_64px_rgba(0,0,0,0.65)] object-contain"
               src={mediaUrl(
                 currentClip?.preview_url || `/api/media/${currentProject?.source_video?.storage_path}`
