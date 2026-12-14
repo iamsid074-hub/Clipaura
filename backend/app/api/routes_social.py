@@ -42,6 +42,9 @@ class YouTubePublishRequest(BaseModel):
 
 def _youtube_redirect_uri(request: Request) -> str:
     base = str(request.base_url).rstrip("/")
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    if (proto == "https" or "onrender.com" in base) and base.startswith("http://"):
+        base = "https://" + base[len("http://"):]
     # Keep 127.0.0.1 / localhost consistent with Google Cloud Console redirect URI
     if "localhost:8000" in base:
         base = base.replace("localhost:8000", "127.0.0.1:8000")
