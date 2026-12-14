@@ -40,6 +40,17 @@ class YouTubePublishRequest(BaseModel):
     privacy_status: str = "unlisted"
 
 
+def _format_youtube_upload_error(resp_text: str) -> str:
+    if "uploadLimitExceeded" in resp_text:
+        return (
+            "YouTube daily upload limit reached for this channel. "
+            "Wait up to 24 hours, or enable Intermediate/Advanced features in YouTube Studio → Settings → Channel → Feature eligibility."
+        )
+    if "quotaExceeded" in resp_text:
+        return "YouTube API daily quota exceeded for your Google Cloud project. Quota resets at midnight Pacific Time."
+    return f"YouTube upload initialization failed: {resp_text}"
+
+
 def _youtube_redirect_uri(request: Request) -> str:
     base = str(request.base_url).rstrip("/")
     proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
@@ -346,7 +357,7 @@ def publish_to_youtube(
     if init_resp.status_code >= 400:
         raise HTTPException(
             status_code=502,
-            detail=f"YouTube upload initialization failed: {init_resp.text}",
+            detail=_format_youtube_upload_error(init_resp.text),
         )
 
     upload_url = init_resp.headers.get("Location")
@@ -467,7 +478,7 @@ async def publish_file_to_youtube(
         timeout=30.0,
     )
     if init_resp.status_code >= 400:
-        raise HTTPException(status_code=502, detail=f"YouTube upload initialization failed: {init_resp.text}")
+        raise HTTPException(status_code=502, detail=_format_youtube_upload_error(init_resp.text))
 
     upload_url = init_resp.headers.get("Location")
     if not upload_url:
