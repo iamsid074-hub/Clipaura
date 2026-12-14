@@ -230,80 +230,104 @@ def execute_analysis_job(job_id: str) -> None:
 
         ffmpeg_service.extract_audio(video_path, audio_path)
 
-        # Step 2: Transcribe speech (check if transcript already exists unless force=True)
+        # Step 2: Fast 1-pass direct audio analysis for clipping when no transcript exists yet
         if is_job_cancelled(job_id):
             _update_job(db, job, "cancelled", job.progress, "cancelled")
             return
         _update_job(db, job, "running", 35, "transcribing_speech")
         existing_transcript = db.query(Transcript).filter(Transcript.project_id == project.id).order_by(Transcript.created_at.desc()).first()
-        if existing_transcript and not params.get("retranscribe", False):
-            segs = db.query(TranscriptSegment).filter(TranscriptSegment.transcript_id == existing_transcript.id).order_by(TranscriptSegment.segment_index.asc()).all()
-            transcript_segments = [
-                {
-                    "segment_index": s.segment_index,
-                    "speaker": s.speaker,
-                    "start_time": s.start_time,
-                    "end_time": s.end_time,
-                    "text": s.text,
-                    "words": s.words,
-                }
-                for s in segs
-            ]
-        else:
-            def _on_tr_progress(done: int, total: int) -> None:
-                if total > 0:
-                    pct = 35 + int(19 * (done / total))
-                    _update_job(db, job, "running", pct, "transcribing_speech")
+        moments_data: List[Dict[str, Any]] = []
+        transcript_segments: List[Dict[str, Any]] = []
+        used_fast_audio_pass = False
 
-            tr_data = transcription_service.transcribe(
-                audio_path,
-                language=params.get("language", "auto"),
-                progress_cb=_on_tr_progress,
+        if (
+            job.job_type != "transcribe"
+            and not existing_transcript
+            and not params.get("retranscribe", False)
+            and get_settings().gemini_configured
+        ):
+            _update_job(db, job, "running", 60, "analyzing_with_ai")
+            moments_data = ai_service.analyze_audio_for_moments(
+                audio_path=audio_path,
+                duration_seconds=duration_sec,
+                clip_length=params.get("clip_length", "medium"),
+                min_score=int(params.get("min_score", 65)),
+                category=params.get("category", "all"),
+                max_clips=int(params.get("max_clips", 6)),
+                language=params.get("language", "en"),
+                video_title=project.title or "",
             )
-            tr = Transcript(
-                project_id=project.id,
-                source_video_id=source.id,
-                language=tr_data["language"],
-                provider=tr_data["provider"],
-                full_text=tr_data["full_text"],
-                word_count=tr_data["word_count"],
+            used_fast_audio_pass = True
+
+        if not used_fast_audio_pass:
+            if existing_transcript and not params.get("retranscribe", False):
+                segs = db.query(TranscriptSegment).filter(TranscriptSegment.transcript_id == existing_transcript.id).order_by(TranscriptSegment.segment_index.asc()).all()
+                transcript_segments = [
+                    {
+                        "segment_index": s.segment_index,
+                        "speaker": s.speaker,
+                        "start_time": s.start_time,
+                        "end_time": s.end_time,
+                        "text": s.text,
+                        "words": s.words,
+                    }
+                    for s in segs
+                ]
+            else:
+                def _on_tr_progress(done: int, total: int) -> None:
+                    if total > 0:
+                        pct = 35 + int(19 * (done / total))
+                        _update_job(db, job, "running", pct, "transcribing_speech")
+
+                tr_data = transcription_service.transcribe(
+                    audio_path,
+                    language=params.get("language", "auto"),
+                    progress_cb=_on_tr_progress,
+                )
+                tr = Transcript(
+                    project_id=project.id,
+                    source_video_id=source.id,
+                    language=tr_data["language"],
+                    provider=tr_data["provider"],
+                    full_text=tr_data["full_text"],
+                    word_count=tr_data["word_count"],
+                )
+                db.add(tr)
+                db.flush()
+                transcript_segments = tr_data["segments"]
+                for s in transcript_segments:
+                    db.add(TranscriptSegment(
+                        transcript_id=tr.id,
+                        segment_index=s["segment_index"],
+                        speaker=s.get("speaker", "Speaker 1"),
+                        start_time=s["start_time"],
+                        end_time=s["end_time"],
+                        text=s["text"],
+                        words=s.get("words", []),
+                    ))
+                db.commit()
+
+            if job.job_type == "transcribe":
+                _update_job(db, job, "completed", 100, "completed", result={"segments_count": len(transcript_segments)})
+                project.status = "ready"
+                db.commit()
+                return
+
+            # Step 3-6: Analyze transcript with Gemini & score moments
+            if is_job_cancelled(job_id):
+                _update_job(db, job, "cancelled", job.progress, "cancelled")
+                return
+            _update_job(db, job, "running", 60, "analyzing_with_ai")
+            moments_data = ai_service.analyze_transcript_for_moments(
+                segments=transcript_segments,
+                duration_seconds=duration_sec,
+                clip_length=params.get("clip_length", "medium"),
+                min_score=int(params.get("min_score", 65)),
+                category=params.get("category", "all"),
+                max_clips=int(params.get("max_clips", 6)),
+                language=params.get("language", "en"),
+                video_title=project.title or "",
             )
-            db.add(tr)
-            db.flush()
-            transcript_segments = tr_data["segments"]
-            for s in transcript_segments:
-                db.add(TranscriptSegment(
-                    transcript_id=tr.id,
-                    segment_index=s["segment_index"],
-                    speaker=s.get("speaker", "Speaker 1"),
-                    start_time=s["start_time"],
-                    end_time=s["end_time"],
-                    text=s["text"],
-                    words=s.get("words", []),
-                ))
-            db.commit()
-
-        if job.job_type == "transcribe":
-            _update_job(db, job, "completed", 100, "completed", result={"segments_count": len(transcript_segments)})
-            project.status = "ready"
-            db.commit()
-            return
-
-        # Step 3-6: Analyze transcript with Gemini & score moments
-        if is_job_cancelled(job_id):
-            _update_job(db, job, "cancelled", job.progress, "cancelled")
-            return
-        _update_job(db, job, "running", 60, "analyzing_with_ai")
-        moments_data = ai_service.analyze_transcript_for_moments(
-            segments=transcript_segments,
-            duration_seconds=duration_sec,
-            clip_length=params.get("clip_length", "medium"),
-            min_score=int(params.get("min_score", 65)),
-            category=params.get("category", "all"),
-            max_clips=int(params.get("max_clips", 6)),
-            language=params.get("language", "en"),
-            video_title=project.title or "",
-        )
 
         # Step 7-9: Per-clip face tracking + 1080x1920 FFmpeg clip generation & validation
         _update_job(db, job, "running", 80, "generating_preview_clips")
@@ -316,7 +340,7 @@ def execute_analysis_job(job_id: str) -> None:
                 return
 
             clip_focus = vision_service.detect_faces_for_range(
-                video_path, start_time=m["start_time"], end_time=m["end_time"], max_samples=16
+                video_path, start_time=m["start_time"], end_time=m["end_time"], max_samples=6
             )
             c_fx = float(clip_focus.get("focusX", 0.5))
             c_fy = float(clip_focus.get("focusY", 0.42))

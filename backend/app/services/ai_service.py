@@ -1,6 +1,8 @@
 import json
+import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional
 
 from app.core.config import get_settings
@@ -524,6 +526,121 @@ Return ONLY valid JSON:
             "description": str(data.get("description") or ""),
             "tags": tags,
         }
+
+    def analyze_audio_for_moments(
+        self,
+        audio_path: Any,
+        duration_seconds: float,
+        clip_length: str = "medium",
+        min_score: int = 65,
+        category: str = "all",
+        max_clips: int = 6,
+        language: str = "en",
+        video_title: str = "",
+    ) -> List[Dict[str, Any]]:
+        """Fast 1-pass viral moment detection directly from compressed audio (no full-video transcript wait)."""
+        from pathlib import Path
+        from app.services.ffmpeg_service import ffmpeg_service
+
+        client = self._require_gemini()
+        audio_p = Path(audio_path)
+        length_ranges = {
+            "short": "15 to 30 seconds",
+            "medium": "30 to 60 seconds",
+            "long": "60 to 120 seconds",
+        }
+        target_len = length_ranges.get(clip_length, "30 to 60 seconds")
+
+        # Split only if > 40 min so each upload stays small & fast
+        if duration_seconds > 2400:
+            chunk_dir = audio_p.parent / f"{audio_p.stem}_fastchunks"
+            chunks = ffmpeg_service.split_audio_chunks(audio_p, chunk_dir, chunk_seconds=1800) or [(audio_p, 0.0)]
+        else:
+            chunks = [(audio_p, 0.0)]
+
+        per_chunk_ask = max(max_clips, min(10, math.ceil(max_clips / len(chunks)) + 2))
+        video_context = f"Source Video Title/Topic: {video_title}\n" if video_title else ""
+
+        def _analyze_chunk(chunk_p: Path, offset_sec: float) -> List[Dict[str, Any]]:
+            uploaded = client.files.upload(file=str(chunk_p))
+            try:
+                chunk_dur = max(60.0, min(1800.0, duration_seconds - offset_sec) if duration_seconds > 0 else 1800.0)
+                prompt = f"""You are an expert short-form video editor and viral YouTube Shorts strategist.
+{video_context}Listen to this audio (duration ~{chunk_dur:.1f}s) and find the {per_chunk_ask} most viral, engaging, standalone moments.
+
+Constraints:
+- Each clip duration MUST be {target_len}, strictly within 0 to {chunk_dur:.1f}s.
+- Preferred category: {category if category != 'all' else 'any of: ' + ', '.join(MOMENT_CATEGORIES)}.
+- Language for titles/descriptions/tags: {language}.
+- TITLE RULES: Write a punchy, curiosity-driven viral title (<=65 chars) tied to the clip's moment and the Source Video Title/Topic.
+- DESCRIPTION & HASHTAGS: 1-2 line viral hook + 6-8 relevant #hashtags (include #Shorts).
+- TAGS: 8-12 YouTube SEO tags (lowercase, no #).
+
+Return ONLY valid JSON:
+{{
+  "moments": [
+    {{
+      "title": "Punchy viral title",
+      "description": "1-2 line hook\\n\\n#Shorts #Viral #Topic",
+      "tags": ["tag1", "tag2", "tag3"],
+      "category": "One of the moment categories",
+      "start_time": 12.5,
+      "end_time": 48.0,
+      "overall_score": 88,
+      "reason": "Why this moment hooks viewers",
+      "suggested_platform": "YouTube Shorts",
+      "hook_suggestion": "Opening hook text",
+      "transcript_excerpt": "Key spoken lines from this clip"
+    }}
+  ]
+}}"""
+                data = self._generate_json_with_fallback(client, [uploaded, prompt])
+                out: List[Dict[str, Any]] = []
+                for m in data.get("moments", []):
+                    s_t = max(0.0, float(m.get("start_time", 0.0)) + offset_sec)
+                    e_t = float(m.get("end_time", s_t + 30.0)) + offset_sec
+                    if duration_seconds > 0:
+                        e_t = min(duration_seconds, e_t)
+                    if e_t <= s_t + 5.0:
+                        continue
+                    tags_list = [str(t).strip().lstrip("#") for t in (m.get("tags") or []) if str(t).strip()][:15]
+                    score = max(0, min(100, int(m.get("overall_score", 82))))
+                    out.append({
+                        "title": str(m.get("title", "Highlight Clip"))[:200],
+                        "description": str(m.get("description", "")),
+                        "tags": tags_list,
+                        "category": str(m.get("category", "Podcast highlights")),
+                        "start_time": round(s_t, 2),
+                        "end_time": round(e_t, 2),
+                        "duration": round(e_t - s_t, 2),
+                        "overall_score": score,
+                        "score_breakdown": {"tags": tags_list} if tags_list else {},
+                        "reason": str(m.get("reason", "")),
+                        "suggested_platform": str(m.get("suggested_platform", "YouTube Shorts")),
+                        "hook_suggestion": str(m.get("hook_suggestion", "")),
+                        "transcript_excerpt": str(m.get("transcript_excerpt", "")),
+                    })
+                return out
+            finally:
+                try:
+                    client.files.delete(name=uploaded.name)
+                except Exception:
+                    pass
+
+        all_moments: List[Dict[str, Any]] = []
+        try:
+            with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as pool:
+                futs = [pool.submit(_analyze_chunk, cp, off) for cp, off in chunks]
+                for fut in as_completed(futs):
+                    all_moments.extend(fut.result())
+        finally:
+            for cp, _ in chunks:
+                if cp != audio_p:
+                    cp.unlink(missing_ok=True)
+
+        all_moments.sort(key=lambda x: x["overall_score"], reverse=True)
+        deduped = self._deduplicate_moments(all_moments)
+        return deduped[:max_clips]
 
 
 ai_service = AIService()

@@ -253,7 +253,7 @@ class FFmpegService:
             crop_x = f"trunc((iw-{crop_w})*{fx:.4f})"
 
         crop_y = f"trunc((ih-{crop_h})*{fy:.4f})"
-        return f"crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={target_w}:{target_h}:flags=lanczos,setsar=1"
+        return f"crop={crop_w}:{crop_h}:{crop_x}:{crop_y},scale={target_w}:{target_h}:flags=bilinear,setsar=1"
 
     def resolve_dimensions(self, aspect_ratio: str, resolution: str) -> Tuple[int, int]:
         base_h = RESOLUTION_HEIGHTS.get(resolution.lower(), 1080)
@@ -317,7 +317,7 @@ class FFmpegService:
             "-vf", vf,
             "-c:v", "libx264",
             "-pix_fmt", "yuv420p",
-            "-preset", "fast",
+            "-preset", "veryfast",
             "-crf", "20",
             "-r", str(fps),
         ]
