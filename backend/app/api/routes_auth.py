@@ -85,6 +85,47 @@ def logout():
     return {"ok": True, "message": "Logged out."}
 
 
+@router.post("/owner-session")
+def owner_session(db: Session = Depends(get_db)):
+    settings = get_settings()
+    admin_emails = sorted(settings.admin_email_set)
+    if not admin_emails:
+        raise HTTPException(status_code=403, detail="Owner auto-login is not enabled.")
+    email = admin_emails[0]
+    user = db.query(Profile).filter(Profile.email == email).first()
+    if not user:
+        user = Profile(
+            email=email,
+            password_hash=hash_password(f"owner-{email}-auto"),
+            full_name="Sid",
+            email_verified=True,
+        )
+        db.add(user)
+        db.flush()
+        ws = Workspace(
+            owner_id=user.id,
+            name="Personal Studio",
+            slug=f"personal-{user.id[:8]}",
+            type="personal",
+        )
+        db.add(ws)
+        db.flush()
+        db.add(WorkspaceMember(workspace_id=ws.id, user_id=user.id, role="owner", status="active"))
+        db.add(Subscription(user_id=user.id, workspace_id=ws.id, plan="team", status="active"))
+        db.commit()
+        db.refresh(user)
+    else:
+        ws = db.query(Workspace).filter(Workspace.owner_id == user.id).first()
+
+    token = create_access_token(user.id, user.email)
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": _serialize_user(user),
+        "workspace_id": ws.id if ws else None,
+    }
+
+
 @router.post("/forgot-password")
 def forgot_password(req: ResetPasswordRequest, db: Session = Depends(get_db)):
     settings = get_settings()

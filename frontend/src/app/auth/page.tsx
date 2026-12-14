@@ -23,9 +23,24 @@ export default function AuthPage() {
   const [error, setError] = React.useState<string | null>(null);
   const [info, setInfo] = React.useState<string | null>(null);
 
+  const autoLoginAttempted = React.useRef(false);
+
   React.useEffect(() => {
-    if (user) router.replace("/dashboard");
-  }, [user, router]);
+    if (user) {
+      router.replace("/dashboard");
+      return;
+    }
+    if (autoLoginAttempted.current) return;
+    autoLoginAttempted.current = true;
+    apiRequest<{ access_token: string; user: any }>("/api/auth/owner-session", {
+      method: "POST",
+    })
+      .then(async (res) => {
+        await setSession(res.access_token, res.user);
+        router.replace("/dashboard");
+      })
+      .catch(() => {});
+  }, [user, setSession, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

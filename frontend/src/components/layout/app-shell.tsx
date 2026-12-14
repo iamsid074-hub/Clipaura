@@ -73,8 +73,9 @@ export function AppShell({
   const pathname = usePathname();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { user, initialized, workspaces, activeWorkspaceId, setActiveWorkspace, logout, plan } =
+  const { user, initialized, workspaces, activeWorkspaceId, setActiveWorkspace, setSession, logout, plan } =
     useAuthStore();
+  const autoLoginAttempted = React.useRef(false);
   const { theme, toggleTheme } = useTheme();
   const [collapsed, setCollapsed] = React.useState(false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -91,10 +92,16 @@ export function AppShell({
   const unreadCount = (notifData?.notifications || []).filter((n) => !n.is_read).length;
 
   React.useEffect(() => {
-    if (initialized && !user) {
-      router.replace("/auth");
-    }
-  }, [initialized, user, router]);
+    if (!initialized || user || autoLoginAttempted.current) return;
+    autoLoginAttempted.current = true;
+    apiRequest<{ access_token: string; user: any }>("/api/auth/owner-session", {
+      method: "POST",
+    })
+      .then((res) => setSession(res.access_token, res.user))
+      .catch(() => {
+        router.replace("/auth");
+      });
+  }, [initialized, user, setSession, router]);
 
   if (!initialized || !user) {
     return (
