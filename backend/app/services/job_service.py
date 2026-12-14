@@ -187,6 +187,9 @@ def execute_analysis_job(job_id: str) -> None:
                     captions_override=[],
                 ))
                 created_clips.append(clip_rec.id)
+            project.clips_count = db.query(Clip).filter(Clip.project_id == project.id).count()
+            pct = 80 + int(18 * ((idx + 1) / total_moments))
+            _update_job(db, job, "running", min(98, pct), "generating_preview_clips")
 
             project.clips_count = db.query(Clip).filter(Clip.project_id == project.id).count()
             detected_dur = next((m.get("total_duration_seconds") for m in moments_data if m.get("total_duration_seconds")), 0.0)
@@ -333,7 +336,8 @@ def execute_analysis_job(job_id: str) -> None:
         _update_job(db, job, "running", 80, "generating_preview_clips")
         created_clips: List[str] = []
         aspect_ratio = params.get("aspect_ratio") or project.aspect_ratio or "9:16"
-        exp_w, exp_h = ffmpeg_service.resolve_dimensions(aspect_ratio, "1080p")
+        exp_w, exp_h = ffmpeg_service.resolve_dimensions(aspect_ratio, "720p")
+        total_moments = max(1, len(moments_data))
         for idx, m in enumerate(moments_data):
             if is_job_cancelled(job_id):
                 _update_job(db, job, "cancelled", job.progress, "cancelled")
@@ -377,7 +381,7 @@ def execute_analysis_job(job_id: str) -> None:
                 aspect_ratio=aspect_ratio,
                 focus_x=c_fx,
                 focus_y=c_fy,
-                resolution="1080p",
+                resolution="720p",
                 keyframes=c_kf,
                 caption_segments=transcript_segments if burn_subs else None,
                 caption_style=sub_style if burn_subs else None,
@@ -445,6 +449,9 @@ def execute_analysis_job(job_id: str) -> None:
                 captions_override=[],
             ))
             created_clips.append(clip_rec.id)
+            project.clips_count = db.query(Clip).filter(Clip.project_id == project.id).count()
+            pct = 80 + int(18 * ((idx + 1) / total_moments))
+            _update_job(db, job, "running", min(98, pct), "generating_preview_clips")
 
         project.clips_count = db.query(Clip).filter(Clip.project_id == project.id).count()
         project.status = "ready"

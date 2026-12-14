@@ -317,8 +317,9 @@ class FFmpegService:
             "-vf", vf,
             "-c:v", "libx264",
             "-pix_fmt", "yuv420p",
-            "-preset", "veryfast",
-            "-crf", "20",
+            "-preset", "ultrafast",
+            "-threads", "2",
+            "-crf", "22",
             "-r", str(fps),
         ]
         if src_probe.get("has_audio", True):
